@@ -2199,10 +2199,10 @@ async fn multi_scene_write_failure_rolls_back_earlier_scene_files() {
 
     let state = handle.state().lock().await;
     assert_eq!(state.find_step("scene").unwrap().status, StepStatus::Failed);
-    assert_eq!(
-        std::fs::read_to_string(scene_dir.join("start.txt")).unwrap(),
-        ":original;"
-    );
+    let rolled_back = std::fs::read_to_string(scene_dir.join("start.txt")).unwrap();
+    assert!(rolled_back.contains("; 章节:"));
+    assert!(rolled_back.contains("; 大纲:"));
+    assert!(rolled_back.ends_with(":original;\n"));
     drop(state);
     let plan = crate::story_plan::load_plan(&project).unwrap().unwrap();
     assert!(plan.scenes.is_empty());
