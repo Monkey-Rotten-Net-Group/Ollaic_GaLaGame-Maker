@@ -557,7 +557,7 @@ impl OutputTransaction {
         if matches!(&out.payload, AgentOutputPayload::Outline { .. }) {
             for scene in &plan.scene_plans {
                 let path = project_path.join("game/scene").join(&scene.file);
-                if !path.exists() {
+                if !path.is_file() {
                     continue;
                 }
                 let source = std::fs::read_to_string(&path).map_err(|error| {
