@@ -9,7 +9,7 @@ AI 助手通过多轮对话理解项目上下文，读取场景、素材、角�
 - 写工具：设置场景章节/大纲、插入剧情块、创建分支、编辑场景、插入立绘、创建场景、创建/编辑角色、规划角色表情、规划背景/CG。
 - 高层故事工具优先使用结构化输入，减少模型直接手写 WebGAL txt 的失败面。
 - 剧情和角色写入先进入 change-set；用户可接受或拒绝，冲突时保留手动处理入口。
-- 项目记忆通过 `add_memory/update_memory/delete_memory` 自主增删改,成功后立即保存;只维护用户确认的长期信息,详见[会话与记忆](./sessions-and-memory.md)。
+- 项目记忆通过 `add_memory/update_memory/delete_memory` 自主增删改,成功后立即保存。V2 Flow 的世界观和术语也会在 Memory step 成功后以 `source=agent` 同步写入,详见[会话与记忆](./sessions-and-memory.md)。
 - 每轮 Agent 执行会写 best-effort trace，便于排查工具调用与 staging 失败。
 - 运行与会话状态按项目保存在页面外,切换页面不会中断生成;返回可继续查看进度和
   待确认预览,切换项目不会把旧项目的结果发布到新项目的编辑器。

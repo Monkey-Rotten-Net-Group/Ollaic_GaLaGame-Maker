@@ -441,6 +441,49 @@ fn merge_scene_casts_from_drafts(
     }
 }
 
+fn sync_scene_header(source: &str, chapter: &str, outline: &str) -> String {
+    let mut lines = source.lines();
+    let mut leading_comments = Vec::new();
+    let mut body = Vec::new();
+    let mut in_header = true;
+    for line in lines.by_ref() {
+        if in_header && line.trim_start().starts_with(';') {
+            let trimmed = line.trim();
+            let content = trimmed.trim_start_matches(';').trim();
+            let key = content
+                .split_once(':')
+                .map(|(key, _)| key.trim().to_ascii_lowercase());
+            if matches!(
+                key.as_deref(),
+                Some("章节" | "chapter" | "大纲" | "outline" | "描述" | "desc")
+            ) || content
+                .to_ascii_lowercase()
+                .starts_with("ollaic agent scene:")
+            {
+                continue;
+            }
+            leading_comments.push(line.to_string());
+        } else {
+            in_header = false;
+            body.push(line.to_string());
+        }
+    }
+    let mut output = Vec::new();
+    if !chapter.trim().is_empty() {
+        output.push(format!("; 章节: {}", chapter.trim()));
+    }
+    if !outline.trim().is_empty() {
+        output.push(format!("; 大纲: {}", outline.trim()));
+    }
+    output.extend(leading_comments);
+    output.extend(body);
+    if output.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", output.join("\n"))
+    }
+}
+
 pub(crate) struct OutputTransaction {
     backups: Vec<(std::path::PathBuf, Option<Vec<u8>>)>,
 }
@@ -453,7 +496,7 @@ impl OutputTransaction {
         plan: &StoryPlan,
     ) -> Result<Self, AgentError> {
         crate::project_lock::with_project_lock(project_path, || {
-            Self::apply_locked(project_path, out, plan)
+            Self::apply_locked(project_path, out, plan, "test-run")
         })
     }
 
@@ -461,8 +504,23 @@ impl OutputTransaction {
         project_path: &Path,
         out: &AgentOutput,
         plan: &StoryPlan,
+        run_id: &str,
     ) -> Result<Self, AgentError> {
         let mut writes: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+        if let AgentOutputPayload::Memory {
+            worldbook,
+            glossary,
+        } = &out.payload
+        {
+            let bytes = crate::webgal::memory::flow_memory_bytes_locked(
+                &project_path.to_string_lossy(),
+                run_id,
+                worldbook,
+                glossary,
+            )
+            .map_err(AgentError)?;
+            writes.push((project_path.join("game/ai-memory.json"), bytes));
+        }
         if matches!(
             &out.payload,
             AgentOutputPayload::Characters(_) | AgentOutputPayload::AssetPlan(_)
@@ -476,12 +534,50 @@ impl OutputTransaction {
             writes.push((project_path.join("game/config/characters.json"), bytes));
         }
         if let AgentOutputPayload::Scenes(scenes) = &out.payload {
-            writes.extend(scenes.iter().map(|scene| {
-                (
+            for scene in scenes {
+                let content = plan
+                    .scene_plans
+                    .iter()
+                    .find(|planned| planned.file == scene.name)
+                    .and_then(|planned| {
+                        plan.chapters
+                            .iter()
+                            .find(|chapter| chapter.id == planned.chapter_id)
+                            .map(|chapter| {
+                                sync_scene_header(&scene.content, &chapter.title, &planned.summary)
+                            })
+                    })
+                    .unwrap_or_else(|| scene.content.clone());
+                writes.push((
                     project_path.join("game/scene").join(&scene.name),
-                    scene.content.as_bytes().to_vec(),
-                )
-            }));
+                    content.into_bytes(),
+                ));
+            }
+        }
+        if matches!(&out.payload, AgentOutputPayload::Outline { .. }) {
+            for scene in &plan.scene_plans {
+                let path = project_path.join("game/scene").join(&scene.file);
+                if !path.exists() {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).map_err(|error| {
+                    AgentError(format!(
+                        "failed to read scene header '{}': {error}",
+                        path.display()
+                    ))
+                })?;
+                let Some(chapter) = plan
+                    .chapters
+                    .iter()
+                    .find(|chapter| chapter.id == scene.chapter_id)
+                else {
+                    continue;
+                };
+                writes.push((
+                    path,
+                    sync_scene_header(&source, &chapter.title, &scene.summary).into_bytes(),
+                ));
+            }
         }
         crate::story_plan::validate(plan)
             .map_err(|error| AgentError(format!("failed to validate StoryPlan: {error}")))?;
@@ -605,7 +701,8 @@ pub(crate) fn commit_step_output(
             }
         }
 
-        let mut transaction = OutputTransaction::apply_locked(project_path, out, plan)?;
+        let mut transaction =
+            OutputTransaction::apply_locked(project_path, out, plan, &state.run_id)?;
         let running_state = state.clone();
         {
             let step = state.find_step_mut(step_id).expect("step exists");
@@ -665,7 +762,9 @@ fn create_rollback_snapshot_locked(
 ) -> Result<Option<String>, AgentError> {
     if !matches!(
         &out.payload,
-        AgentOutputPayload::Characters(_)
+        AgentOutputPayload::Memory { .. }
+            | AgentOutputPayload::Outline { .. }
+            | AgentOutputPayload::Characters(_)
             | AgentOutputPayload::AssetPlan(_)
             | AgentOutputPayload::Scenes(_)
     ) {

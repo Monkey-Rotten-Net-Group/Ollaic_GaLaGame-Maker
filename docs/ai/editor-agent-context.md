@@ -1,6 +1,6 @@
 # 编辑 Agent 上下文与记忆系统设计
 
-> 设计基线,尚未实现。目标:用户每次发起修改时,编辑 Agent 无需多轮试探就能基于**整个剧情**(世界观、已写章节、角色正史、素材现状)和**用户写作偏好**产出最好的剧本修改与素材绑定,同时单轮上下文成本可控。与 V2 生产 Flow 的上下文问题(`v2-agent-pipeline.md` 第 7 节「动态裁剪留待扩展」)同源,本文只覆盖编辑 Agent 一侧;组装器设计为后续 Flow 复用预留。
+> 本文描述编辑 Agent 上下文的目标模型与已落地的记忆边界。编辑 Agent 读取 `game/ai-memory.json`，V2 生产 Flow 的 Memory 和 Outline 提交成功后会同步更新该文件与已有场景 header。其余分层上下文能力仍按下文状态表推进。
 
 ## 1. 目标与非目标
 
@@ -23,8 +23,8 @@
 | 能力 | 现状 | 差距 |
 |---|---|---|
 | 全剧概览 | 无。system prompt 只注入当前场景全文(`useAiAgent.ts:464`),其余场景靠 `list_scenes`/`read_scene` 工具试探 | 模型不知道「整个剧情」有什么,不知道该去查哪个场景;修改第 3 章时对第 1–2 章伏笔、人物关系无感知 |
-| 世界观/术语 | `StoryPlan.memory`(worldbook + glossary)只服务生产 Flow,存 `.ollaic/plan.json` | 编辑 Agent 完全不读;两套记忆互不相通 |
-| 项目记忆 | 6 分类条目全量注入(`buildMemoryContext`,`project-memory.ts:74`);管理页 + `add/update/delete_memory` 工具齐备 | 条目只来自对话中模型手动维护;无剧情事实的系统性来源;与 `sessions-and-memory.md` 记录的截断策略配合但无预算概念 |
+| 世界观/术语 | Flow 使用 `StoryPlan.memory`，提交后同步为 `game/ai-memory.json` 的 `world` 条目 | 编辑 Agent 不直接读取 `.ollaic/plan.json`;只读取同步后的项目记忆 |
+| 项目记忆 | 6 分类条目全量注入(`buildMemoryContext`,`project-memory.ts:74`);管理页 + `add/update/delete_memory` 工具齐备;Flow Memory 产物回写 `world` 条目 | 记忆上下文仍无独立预算概念;用户编辑后的 Flow 条目脱离自动维护 |
 | 会话历史 | 最近 8 轮 + 助手消息 500 字截断(`story-agent.ts:145`);会话存 localStorage 约 40 条 | 早期创作决策(改人名、伏笔约定)被静默丢弃,长会话反复重申 |
 | 素材上下文 | `search_assets` 按文件名子串匹配(`ai-tools.ts:249`);legacy 模式注入每类前 24 个文件名 | `AssetMetadata` 已有 `descriptions/tags/aliases`(`assets/commands.rs:31`)但未暴露给检索;当前场景已绑定的背景/立绘/BGM 不在上下文里,模型看不到现状,谈不上「填最好的」 |
 | 偏好 | 有 `style`/`preference`/`constraint` 分类 | 无捕获机制,ADR 0049(行为信号 → 建议 → 确认)未落地 |
@@ -51,9 +51,9 @@
 
 **项目记忆(`game/ai-memory.json`)是编辑 Agent 读取的唯一记忆来源**;V2 生产产物通过回写进入它,而不是让编辑 Agent 再读一份 `plan.json`:
 
-- Flow 的 Memory / Outline / Character step 提交成功后,Rust 端把产物回写进项目记忆(source=agent):worldbook 按小节拆成 `world` 类条目(单条仍受 4000 字上限约束,拆条而非放宽);glossary 并入术语条目;章节大纲写入对应场景的 `outline` 字段(复用 `set_scene_header` 通道,见 §4.2)。
-- 回写走既有条目写入通道(项目锁 + `expectedUpdatedAt`),已存在的同内容条目不重复添加(现状 `add_project_memory_entry` 已去重)。
-- 用户在管理页对回写条目的修改是终态;Flow 重跑**不得**覆盖用户改过的条目(按内容去重已保证;重写场景另议)。
+- Flow 的 Memory step 提交成功后,Rust 输出事务把 worldbook 按段拆成 `world` 条目,把 glossary 渲染为 `world` 条目,写入 `game/ai-memory.json`。条目 `source=agent` 并带 `originRef=flow:<runId>:<kind>:<index>`。
+- 同一 run 重试按 `originRef` 幂等更新。新的 Flow run 会清理旧的自动条目;用户编辑内容或分类后,条目来源被清除,后续 Flow 不再覆盖。
+- Outline 提交会更新已经存在场景的 `; 章节:` 和 `; 大纲:` 头部。Scene 提交写入新场景时也会带上这两行。原有自定义头部注释和正文保留。
 
 ### 4.2 场景卡
 
@@ -107,7 +107,7 @@
 |---|---|---|
 | S1 全剧概览 | L1 注入(场景卡 + 记忆条目 + 角色名单)+ `read_story_overview` 工具 | 打开第 3 章直接下修改指令,trace 中 0 次试探性 `read_scene`,修改引用了第 1–2 章既有事实 |
 | S2 素材语义化 | `search_assets` 匹配/返回 metadata;注入当前场景绑定清单 | 素材建议优先命中 tags/descriptions;修改场景时模型能复述现状绑定 |
-| S3 正史回写 | Flow 产物回写项目记忆(§4.1) | 跑完 Flow 后管理页出现 world/glossary 条目,source=agent,用户可改可停用 |
+| S3 正史回写 | Flow 产物回写项目记忆与场景 header(§4.1) | 跑完 Memory/Outline 后管理页出现带 `originRef` 的 world 条目,场景卡出现章节和大纲 |
 | S4 预算化组装 | `agent-context.ts` 收拢组装 + 预算 + trace 裁剪记录 | 人为压小预算时,裁剪顺序符合 §3 且 trace 可见 |
 | S5 编辑纪要 | 纪要生成、存储、注入、降级 | 超过 8 轮的长会话中,早期决策仍能影响后续修改 |
 | S6 偏好捕获 | 修改后记忆提醒 + 建议区(§8) | 重复行为信号产生建议条目,确认前不进入 prompt |
@@ -116,7 +116,7 @@ S1 不依赖新存储,纯前端注入,收益最大;S2 需要后端把 metadata �
 
 ## 11. 需要 ADR / 开放问题
 
-- **ADR 候选 1**:编辑 Agent 正史以项目记忆为单一来源,V2 StoryPlan 产物回写(方向性决策,落地 S3 前定稿)。
+- **ADR 1**:编辑 Agent 正史以项目记忆为单一来源,V2 StoryPlan 产物在提交事务中回写。
 - **ADR 候选 2**:场景卡以 scene header `outline` 为准,不为场景卡新增存储。
 - 上下文组装是否下沉 Rust(为 V2 Flow 复用同一组装器):S4 之后再评估;当前编辑 Agent 的数据前端均已持有,服务端化收益只有跨端一致,先不做。
 - 便宜模型路由:纪要/摘要任务当前与交互共用 `AiConfig.model`;若需要,扩为按任务的模型覆盖,与 V2 的按 Agent 模型路由一并设计。

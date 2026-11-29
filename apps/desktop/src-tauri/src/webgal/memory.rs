@@ -29,6 +29,8 @@ pub struct MemoryEntry {
     pub content: String,
     pub enabled: bool,
     pub source: MemorySource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_ref: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -63,11 +65,160 @@ fn migrate(memory: &mut ProjectMemory) {
             content: content.clone(),
             enabled: true,
             source: MemorySource::User,
+            origin_ref: None,
             created_at: memory.updated_at.clone(),
             updated_at: memory.updated_at.clone(),
         })
         .collect(),
     );
+}
+
+fn next_revision(memory: &ProjectMemory) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    now.max(memory.updated_at.parse::<u128>().unwrap_or(0) + 1)
+        .to_string()
+}
+
+fn split_memory_chunks(text: &str, max_chars: usize) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for paragraph in text
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if !current.is_empty()
+            && current.chars().count() + 2 + paragraph.chars().count() <= max_chars
+        {
+            current.push_str("\n\n");
+            current.push_str(paragraph);
+            continue;
+        }
+        if !current.is_empty() {
+            chunks.push(std::mem::take(&mut current));
+        }
+        let mut remaining = paragraph;
+        while !remaining.is_empty() {
+            let take = remaining.chars().count().min(max_chars);
+            let part: String = remaining.chars().take(take).collect();
+            remaining = &remaining[part.len()..];
+            if remaining.is_empty() {
+                current = part;
+            } else {
+                chunks.push(part);
+            }
+            if current.chars().count() == max_chars {
+                chunks.push(std::mem::take(&mut current));
+            }
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+/// Build the serialized project memory update produced by a Flow Memory step.
+/// The caller owns the surrounding project lock and transaction.
+pub(crate) fn flow_memory_bytes_locked(
+    project_path: &str,
+    run_id: &str,
+    worldbook: &str,
+    glossary: &std::collections::BTreeMap<String, String>,
+) -> Result<Vec<u8>, String> {
+    let mut memory = read_project_memory_locked(project_path)?.unwrap_or(ProjectMemory {
+        world_setting: String::new(),
+        writing_style: String::new(),
+        user_preferences: String::new(),
+        updated_at: String::new(),
+        entries: None,
+    });
+    migrate(&mut memory);
+    let revision = next_revision(&memory);
+    let mut desired = Vec::new();
+    for (index, chunk) in split_memory_chunks(worldbook, 1200).into_iter().enumerate() {
+        desired.push((
+            format!("flow:{run_id}:worldbook:{index}"),
+            MemoryCategory::World,
+            chunk,
+        ));
+    }
+    let glossary_text = glossary
+        .iter()
+        .map(|(term, definition)| format!("{term}：{definition}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (index, chunk) in split_memory_chunks(&glossary_text, 1200)
+        .into_iter()
+        .enumerate()
+    {
+        desired.push((
+            format!("flow:{run_id}:glossary:{index}"),
+            MemoryCategory::World,
+            chunk,
+        ));
+    }
+
+    let entries = memory
+        .entries
+        .as_mut()
+        .expect("memory migration creates entries");
+    let run_prefix = format!("flow:{run_id}:");
+    let mut desired_origins = std::collections::HashSet::new();
+    for (origin_ref, category, content) in desired {
+        desired_origins.insert(origin_ref.clone());
+        if let Some(entry) = entries
+            .iter_mut()
+            .find(|entry| entry.origin_ref.as_deref() == Some(origin_ref.as_str()))
+        {
+            if entry.source == MemorySource::Agent {
+                if entry.category != category || entry.content != content {
+                    entry.category = category;
+                    entry.content = content;
+                    entry.updated_at = revision.clone();
+                }
+            }
+            continue;
+        }
+        entries.push(MemoryEntry {
+            id: format!("memory-{revision}-{}", entries.len()),
+            category,
+            content,
+            enabled: true,
+            source: MemorySource::Agent,
+            origin_ref: Some(origin_ref),
+            created_at: revision.clone(),
+            updated_at: revision.clone(),
+        });
+    }
+    entries.retain(|entry| {
+        if entry.source != MemorySource::Agent {
+            return true;
+        }
+        match entry.origin_ref.as_deref() {
+            Some(origin) if origin.starts_with("flow:") => {
+                origin.starts_with(&run_prefix) && desired_origins.contains(origin)
+            }
+            _ => true,
+        }
+    });
+    let summary = |category| {
+        entries
+            .iter()
+            .filter(|entry| entry.enabled && entry.category == category)
+            .map(|entry| entry.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    memory.world_setting = summary(MemoryCategory::World);
+    memory.writing_style = summary(MemoryCategory::Style);
+    memory.user_preferences = summary(MemoryCategory::Preference);
+    memory.updated_at = revision;
+    serde_json::to_vec_pretty(&memory)
+        .map_err(|error| format!("Failed to serialize ai-memory.json: {error}"))
 }
 
 fn content(value: String) -> Result<String, String> {
@@ -98,13 +249,7 @@ fn mutate(
             entries: None,
         });
         migrate(&mut memory);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let revision = now
-            .max(memory.updated_at.parse::<u128>().unwrap_or(0) + 1)
-            .to_string();
+        let revision = next_revision(&memory);
         let entries = memory.entries.as_mut().unwrap();
         operation(entries, &revision)?;
         // Keep legacy readers working without resurrecting deleted/disabled entries.
@@ -146,6 +291,7 @@ pub fn add_project_memory_entry(
             content,
             enabled: true,
             source,
+            origin_ref: None,
             created_at: revision.into(),
             updated_at: revision.into(),
         });
@@ -161,7 +307,7 @@ pub fn update_project_memory_entry(
     source: MemorySource,
     expected_updated_at: Option<String>,
 ) -> Result<ProjectMemory, String> {
-    let content = patch.content.map(self::content).transpose()?;
+    let content = patch.content.clone().map(self::content).transpose()?;
     if content.is_none() && patch.category.is_none() && patch.enabled.is_none() {
         return Err("没有提供要更新的记忆字段。".into());
     }
@@ -176,6 +322,9 @@ pub fn update_project_memory_entry(
         }
         if let Some(category) = patch.category {
             entry.category = category;
+        }
+        if patch.content.is_some() || patch.category.is_some() {
+            entry.origin_ref = None;
         }
         if let Some(enabled) = patch.enabled {
             entry.enabled = enabled;
@@ -345,6 +494,46 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert!(!entries[0].enabled);
         assert_eq!(entries[0].source, MemorySource::User);
+    }
+
+    #[test]
+    fn flow_memory_writeback_is_idempotent_and_preserves_user_edits() {
+        let root = project();
+        let glossary = std::collections::BTreeMap::from([(
+            "回声".to_string(),
+            "会复制被遗忘的对白".to_string(),
+        )]);
+        let first =
+            flow_memory_bytes_locked(&root, "run-1", "城市被异常回声改变。", &glossary).unwrap();
+        std::fs::write(root.clone() + "/game/ai-memory.json", first).unwrap();
+        let second =
+            flow_memory_bytes_locked(&root, "run-1", "城市被异常回声改变。", &glossary).unwrap();
+        std::fs::write(root.clone() + "/game/ai-memory.json", second).unwrap();
+        let memory = read_project_memory(root.clone()).unwrap().unwrap();
+        assert_eq!(memory.entries.as_ref().unwrap().len(), 2);
+        let generated = memory.entries.as_ref().unwrap().first().unwrap().clone();
+        update_project_memory_entry(
+            root.clone(),
+            generated.id.clone(),
+            patch(Some("作者确认后的城市设定"), None),
+            MemorySource::User,
+            Some(generated.updated_at),
+        )
+        .unwrap();
+        let third =
+            flow_memory_bytes_locked(&root, "run-2", "全新的城市设定。", &glossary).unwrap();
+        let updated: ProjectMemory = serde_json::from_slice(&third).unwrap();
+        let entries = updated.entries.unwrap();
+        assert!(entries
+            .iter()
+            .any(|entry| entry.content == "作者确认后的城市设定"));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.origin_ref.as_deref() == Some("flow:run-2:worldbook:0")));
+        assert!(!entries
+            .iter()
+            .any(|entry| entry.origin_ref.as_deref() == Some("flow:run-1:worldbook:0")));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
