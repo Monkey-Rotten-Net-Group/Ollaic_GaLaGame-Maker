@@ -26,6 +26,7 @@ export interface MemoryEntry {
   content: string;
   enabled: boolean;
   source: MemorySource;
+  originRef?: string;
   createdAt: string;
   updatedAt: string;
 }

@@ -6,16 +6,16 @@
 
 | 模块 | 切片 | 职责 | 借鉴来源 → 采纳的机制 | 明确不抄 |
 |---|---|---|---|---|
-| M1 记忆存储 | 已实现+微调 | 正史单一写入通道 | Mem0 单一 `add()` API;Zep 来源链 → `originRef` | 向量化、跨客户端 MCP |
+| M1 记忆存储 | 已实现 | 正史单一写入通道 | Mem0 单一 `add()` API;Zep 来源链 → `originRef` | 向量化、跨客户端 MCP |
 | M2 上下文组装器 | S1/S4 | 分层组装 + 预算 + 裁剪 | Letta memory blocks(块级预算与溢出告警);Anthropic 组合顺序(稳定前缀) | 记忆进模型参数 |
 | M3 全剧概览 | S1 | 正史投影为注入文本与工具 | Claude Code「启动加载 + 按需取」;LangGraph 状态投影 | — |
 | M4 邻域解析 | S1 | 确定性剧情邻域 | Zep「先过滤范围,再谈相似」→ 只做图邻接 | 相似度检索 |
 | M5 素材检索与绑定注入 | S2 | 语义化素材上下文 | Anthropic contextual retrieval(带上下文返回);Zep provenance → 引用场景随素材返回 | embedding 索引 |
 | M6 会话纪要 | S5 | compaction | Anthropic compaction(保关键细节的摘要);Letta sleep-time compute;Mem0 `infer=False`(文档直存,不做事实抽取) | 纪要混入正史 |
 | M7 候选与偏好 | S6 | 记忆写回治理 | Mem0 四操作裁决(ADD/UPDATE/DELETE/NOOP);LangMem 后台抽取(取舍:后台而非同步) | 同步抽取拖慢交互 |
-| M8 Flow 回写 | S3 | V2 产物入正史 | Mem0 按 identity upsert;Zep provenance → `originRef` 幂等回写 | 覆盖用户改动 |
+| M8 Flow 回写 | 已实现 | V2 产物入正史 | Mem0 按 identity upsert;Zep provenance → `originRef` 幂等回写 | — |
 
-## 1. M1 记忆存储(已实现,一处扩展)
+## 1. M1 记忆存储(已实现)
 
 落点 `apps/desktop/src-tauri/src/webgal/memory.rs`,现有条目模型、项目锁、乐观锁、写入去重全部保留。唯一扩展:
 
@@ -29,7 +29,7 @@ pub struct MemoryEntry {
 }
 ```
 
-`origin_ref` 服务两个消费方:M8 回写按它 upsert(而非按内容去重,避免"用户改过 → 内容不同 → 重复添加");管理页展示条目来源链(哪次 Flow 写入)。借鉴对应关系:`origin_ref` = Mem0 更新阶段的 identity 判定 + Zep 的 fact↔source 关联,但只存一个指针字符串,不建关联表。
+`origin_ref` 服务两个消费方:M8 回写按它 upsert(而非按内容去重);管理页可展示条目来源链(哪次 Flow 写入)。用户编辑内容或分类后指针清除,该条目成为用户维护的独立条目。借鉴对应关系:`origin_ref` = Mem0 更新阶段的 identity 判定 + Zep 的 fact↔source 关联,但只存一个指针字符串,不建关联表。
 
 管理页建议区(S6)数据**不进** `entries`:新增同文件内的 `suggestions: Vec<MemorySuggestion>`(`{ id, category, content, reason, createdAt }`),确认后转正为条目并从建议区移除。理由:ADR 0049 要求建议先展示后生效,候选不进 prompt,分字段比 `enabled=false` 语义更干净。
 
@@ -123,14 +123,15 @@ export function buildNeighborhood(
 - **偏好信号**:useAiAgent 在 `rejected`/重跑/修改后重跑时追加信号记录 `{ type, sceneFile, instruction摘要, ts }`,存编辑器状态目录(不进 `game/`,不是可玩内容)。同一场景同类信号 ≥2 次 → 生成 `MemorySuggestion` 进管理页建议区(经 M1 扩展)。确认前绝不注入 prompt。
 - 取舍对应既有调研结论(LangMem 同步 vs 后台):抽取一律后台/下一轮,不在当前响应路径里做。
 
-## 8. M8 Flow 正史回写(S3)
+## 8. M8 Flow 正史回写(已实现)
 
-Rust 侧新文件 `apps/desktop/src-tauri/src/pipeline/memory_writeback.rs`,由 step 提交钩子触发(`output_commit.rs` 成功路径后异步执行):
+实现位于 `apps/desktop/src-tauri/src/webgal/memory.rs` 和 `pipeline/output_commit.rs`,在输出事务内同步执行:
 
-1. **worldbook 拆条**:按空行/小节标题切块,每块 ≤ 1200 字,以 `origin_ref = "flow:<runId>:worldbook:<i>"` upsert 为 `world` 条目;
-2. **glossary**:整表渲染为一条 `world` 条目(超 4000 字时按字母序分片),`origin_ref = "...:glossary"`;
-3. **章节大纲**:Outline 产物中每个 `scenePlan.outline` 对应写入场景 header 的 outline 字段(复用现有场景元数据保存路径);场景尚不存在则跳过,由后续 Scene step 创建后补写;
-4. **幂等**:upsert 以 `origin_ref` 为键——同 run 重跑覆盖自家条目,绝不触碰用户改动过的条目(用户改过的条目 `origin_ref` 保留,内容已属于用户)。
+1. **worldbook 拆条**:按空行和长度切块,每块 ≤ 1200 字,以 `originRef = "flow:<runId>:worldbook:<i>"` 写入 `world` 条目;
+2. **glossary**:按稳定的 BTreeMap 顺序渲染并按长度分片,以 `originRef = "flow:<runId>:glossary:<i>"` 写入 `world` 条目;
+3. **章节大纲**:Outline 产物中每个 `scenePlan.summary` 写入已有场景的 `; 大纲:` 头部,章节标题写入 `; 章节:`。Scene 产物创建新文件时执行同样的 header 同步;
+4. **幂等**:同 run 重试按 `originRef` 更新。新的 run 清理旧的 Flow 自动条目。用户编辑 Flow 条目后来源指针清除,后续 Flow 保留该条目;
+5. **事务边界**:记忆文件、场景文件和 `.ollaic/plan.json` 通过同一个 `OutputTransaction` 写入,任一写入失败会回滚已经写入的文件。
 
 借鉴:Mem0 更新阶段的「先找 identity 再决定操作」+ Zep 的来源关联,收敛成一个指针字段;对比 10-21 报告的三层表结构(sources/memories/derived_index),这是其最小可用子集——`origin_ref` 即 provenance,场景卡即 derived index,暂不需要更多。
 
@@ -155,7 +156,7 @@ Rust 侧新文件 `apps/desktop/src-tauri/src/pipeline/memory_writeback.rs`,由 
 ## 10. 测试与验收
 
 - 纯函数单测:`agent-context.ts`(预算裁剪顺序、token 估算、TrimEvent)、`scene-links.ts`(choose/changeScene 解析、缓存失效)、M3 builder(注入与工具返回一致)、M5 排序与 `usedIn`。
-- Rust 单测:M1 `origin_ref` upsert 幂等、用户条目不被覆盖;M8 worldbook 拆条边界(空输入、超长块、重跑幂等)。
+- Rust 单测:M1/M8 `origin_ref` 回写幂等、用户条目不被覆盖、worldbook 拆条边界和场景 header 同步。
 - 链路回归:沿用 `agent-harness editor` 离线重放,新增带 L1 注入的 cassette 用例;trace 断言「修改第 3 章场景时 0 次试探性 `read_scene`」(基线文档 §10 S1 验收)。
 - 降级路径:M6 失败回退截断、M4 无入边时 L2 退化为仅当前场景、M8 失败不阻塞 step 提交(仅记 warning)。
 
@@ -163,5 +164,5 @@ Rust 侧新文件 `apps/desktop/src-tauri/src/pipeline/memory_writeback.rs`,由 
 
 - 基线设计:[`editor-agent-context.md`](./editor-agent-context.md)(分层模型、切片、ADR 候选)
 - 改造点:`apps/desktop/src/app/hooks/useAiAgent.ts`、`apps/desktop/src/app/lib/ai-tools.ts`、`apps/desktop/src/app/lib/story-agent.ts`(逻辑迁入 `agent-context.ts`)
-- 新建:`apps/desktop/src/app/lib/agent-context.ts`、`apps/desktop/src/app/lib/scene-links.ts`、`apps/desktop/src-tauri/src/pipeline/memory_writeback.rs`
+- 新建:`apps/desktop/src/app/lib/agent-context.ts`、`apps/desktop/src/app/lib/scene-links.ts`
 - 复用:`apps/desktop/src/app/lib/change-set.ts`(资产引用正则)、`apps/desktop/src/app/components/SceneGraph.tsx`(跳转解析抽lib)、`apps/desktop/src/app/lib/asset-metadata.ts`、`apps/desktop/src-tauri/src/webgal/memory.rs`、`apps/desktop/src-tauri/src/ai/commands.rs`(`complete_agent_text`)
