@@ -117,8 +117,7 @@ fn run_config_show(render: &Renderer) -> Result<(), String> {
         .unwrap_or_else(|| "(unavailable)".to_string());
 
     render.config(
-        &chat,
-        &chat_endpoint,
+        (&chat, &chat_endpoint),
         (&image, image_endpoint),
         (&tts, tts_endpoint),
         &config_dir,
