@@ -233,14 +233,16 @@ fn outline_commit_syncs_existing_scene_headers_without_touching_body() {
         std::env::temp_dir().join(format!("ollaic_outline_headers_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(project.join("game/scene")).unwrap();
+    let body = "; old custom note\r\n\r\n:existing body;\r\nSpeaker:Second line;";
+    let scene_path = project.join("game/scene/start.txt");
     std::fs::write(
-        project.join("game/scene/start.txt"),
-        "; Ollaic Agent scene: Old title\n; old custom note\n:existing body;\n",
+        &scene_path,
+        format!("\u{feff}; Ollaic Agent scene: Old title\r\n{body}"),
     )
     .unwrap();
     let mut plan = StoryPlan::new("headers");
     plan.chapters = serde_json::from_value(serde_json::json!([
-        {"id":"ch1", "title":"第一章", "summary":"第一章概要"}
+        {"id":"ch1", "title":"第一章\r\n夜幕", "summary":"第一章概要"}
     ]))
     .unwrap();
     plan.scene_plans = vec![crate::story_plan::ScenePlan {
@@ -248,7 +250,7 @@ fn outline_commit_syncs_existing_scene_headers_without_touching_body() {
         file: "start.txt".into(),
         chapter_id: "ch1".into(),
         title: "终章".into(),
-        summary: "主角第一次听见回声".into(),
+        summary: "主角第一次听见回声\n他打开录音机".into(),
         ..Default::default()
     }];
     plan.branches.entry_scene = "opening".into();
@@ -262,10 +264,15 @@ fn outline_commit_syncs_existing_scene_headers_without_touching_body() {
     OutputTransaction::apply(&project, &output, &plan)
         .unwrap()
         .commit();
-    let source = std::fs::read_to_string(project.join("game/scene/start.txt")).unwrap();
-    assert!(source.contains("; 章节: 第一章\n; 大纲: 主角第一次听见回声\n"));
-    assert!(source.contains("; old custom note\n:existing body;"));
-    assert_eq!(source.matches("; 章节:").count(), 1);
+    let source = std::fs::read_to_string(&scene_path).unwrap();
+    assert_eq!(
+        source,
+        format!("\u{feff}; 章节: 第一章 夜幕\r\n; 大纲: 主角第一次听见回声 他打开录音机\r\n{body}")
+    );
+    OutputTransaction::apply(&project, &output, &plan)
+        .unwrap()
+        .commit();
+    assert_eq!(std::fs::read(&scene_path).unwrap(), source.as_bytes());
     let _ = std::fs::remove_dir_all(project);
 }
 
@@ -421,7 +428,7 @@ fn partial_scene_outputs_upsert_and_preserve_unrelated_reviewed_content_on_disk(
     }
     assert_eq!(
         std::fs::read_to_string(project.join("game/scene/scene_02.txt")).unwrap(),
-        "; 章节: Chapter\n; 大纲: Summary of scene_02\n:A rewritten second scene;\n"
+        "; 章节: Chapter\n; 大纲: Summary of scene_02\n:A rewritten second scene;"
     );
     assert_eq!(
         crate::story_plan::load_plan(&project).unwrap().unwrap(),

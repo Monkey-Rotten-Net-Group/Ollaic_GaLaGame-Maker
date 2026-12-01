@@ -356,14 +356,19 @@ pub fn delete_project_memory_entry(
 mod tests {
     use super::super::project::{read_project_memory, save_project_memory};
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn project() -> String {
+        static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("ollaic_memory_{}_{nonce}", std::process::id()));
+        let sequence = NEXT_PROJECT_ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "ollaic_memory_{}_{nonce}_{sequence}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(root.join("game")).unwrap();
         root.to_string_lossy().into_owned()
     }
