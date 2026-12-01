@@ -88,9 +88,11 @@ impl Exchange {
                     label,
                     request,
                     InteractionKind::Chat,
-                    serde_json::to_string(&redact_value(response, api_key))
-                        .map_err(|e| e.to_string())?,
-                    None,
+                    (
+                        serde_json::to_string(&redact_value(response, api_key))
+                            .map_err(|e| e.to_string())?,
+                        None,
+                    ),
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64,
                 );
                 result
@@ -152,9 +154,11 @@ impl Exchange {
                     label,
                     request,
                     InteractionKind::Media,
-                    serde_json::to_string(&redact_value(text, api_key))
-                        .map_err(|e| e.to_string())?,
-                    blob,
+                    (
+                        serde_json::to_string(&redact_value(text, api_key))
+                            .map_err(|e| e.to_string())?,
+                        blob,
+                    ),
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64,
                 );
                 result
@@ -218,8 +222,7 @@ fn push(
     label: &str,
     request: &Value,
     kind: InteractionKind,
-    text: String,
-    blob: Option<String>,
+    (text, blob): (String, Option<String>),
     elapsed_ms: u64,
 ) {
     let user = cassette::redact(&request.to_string(), api_key);

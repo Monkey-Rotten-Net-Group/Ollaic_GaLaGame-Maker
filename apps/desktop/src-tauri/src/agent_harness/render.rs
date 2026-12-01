@@ -58,8 +58,7 @@ impl Renderer {
 
     pub fn config(
         &self,
-        chat: &AiConfig,
-        chat_endpoint: &str,
+        (chat, chat_endpoint): (&AiConfig, &str),
         image: (&AiProviderConfig, String),
         tts: (&AiProviderConfig, String),
         config_dir: &str,
@@ -285,8 +284,8 @@ impl Renderer {
         let mut elapsed_total = 0u64;
 
         println!(
-            "{:<11} {:<13} {:>7}  {:>4}  {}",
-            "STEP", "EXECUTOR", "TIME", "CALL", "RESULT"
+            "{:<11} {:<13} {:>7}  {:>4}  RESULT",
+            "STEP", "EXECUTOR", "TIME", "CALL"
         );
         for step in &report.steps {
             prompt_total += step.prompt_tokens.unwrap_or(0) as u64;
@@ -298,11 +297,11 @@ impl Renderer {
                 Err(error) => first_line(error),
             };
             println!(
-                "{} {:<9} {:<13} {:>6}s  {:>4}  {}",
+                "{} {:<9} {:<13} {:>6.1}s  {:>4}  {}",
                 mark(step.outcome.is_ok()),
                 step.id,
                 step.executor,
-                format_args!("{:.1}", step.elapsed_ms as f64 / 1000.0),
+                step.elapsed_ms as f64 / 1000.0,
                 step.interactions,
                 detail
             );
