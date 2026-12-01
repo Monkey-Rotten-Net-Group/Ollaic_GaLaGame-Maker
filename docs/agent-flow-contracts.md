@@ -51,6 +51,10 @@ All JSON field names are camelCase. Strings described as required are trimmed
 before emptiness checks. IDs and filename stems use ASCII letters, digits, `_`,
 or `-`; scene files are single safe path components ending in `.txt`.
 
+Step attempt history records the token counts returned by completed model calls,
+including calls made before a failed validation or repair. The inspector shows
+input and output counts separately and identifies missing counts.
+
 ### Plan
 
 - `synopsis` is required and non-empty.
@@ -67,6 +71,13 @@ or `-`; scene files are single safe path components ending in `.txt`.
 - `chapters[]`: required unique `id`, `title`, and `summary`.
 - `scenePlans[]`: required unique `id`, unique safe `file`, valid `chapterId`,
   `title`, `summary`, and provisional `characterIds[]`.
+- Plotter accepts an optional boolean `isEnding` for each scene. An explicitly marked ending has
+  no outgoing edges. Other scenes require an outgoing edge. Older responses without
+  `isEnding` retain the naming-based ending check. For an unmarked dead end, automatic
+  repair receives guidance to mark an intended ending or add an outgoing edge.
+- `requiredBeats`, `forbiddenReveals`, and `entryState` are arrays of strings.
+  An edge's `condition` is a string or `null`, and `effects` is an array of assignment strings.
+  Errors decoding these structures include JSON examples for automatic repair.
 - `branches.entryScene` and every edge `from`/`to` must reference a scene ID.
 
 ### Character

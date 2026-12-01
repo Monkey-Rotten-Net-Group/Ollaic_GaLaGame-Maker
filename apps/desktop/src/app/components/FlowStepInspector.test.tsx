@@ -93,6 +93,48 @@ describe('FlowStepInspector', () => {
     expect(screen.queryByRole('button', { name: '跳过' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    [{}, '未记录'],
+    [{ promptTokens: 0, completionTokens: 0 }, '输入 0 · 输出 0'],
+    [{ promptTokens: 12 }, '输入 12 · 输出 未记录'],
+    [{ promptTokens: 12, completionTokens: 5 }, '输入 12 · 输出 5'],
+  ])('reports recorded token usage without substituting zeros', async (usage, label) => {
+    const user = userEvent.setup();
+    render(
+      <FlowStepInspector
+        selected={{ ...step, history: step.history.map((attempt) => ({ ...attempt, ...usage })) }}
+        busy={false}
+        detached={false}
+        onClose={vi.fn()}
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+        onPromptRerun={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('tab', { name: '记录' }));
+    const tokenRow = screen.getByText('Token').nextElementSibling;
+    expect(tokenRow).toHaveTextContent(label);
+  });
+
+  it('shows a failed step reason with its retry action', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    render(
+      <FlowStepInspector
+        selected={{ ...step, status: 'failed', error: 'The outline could not be repaired' }}
+        busy={false}
+        detached={false}
+        onClose={vi.fn()}
+        onRetry={onRetry}
+        onSkip={vi.fn()}
+        onPromptRerun={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('The outline could not be repaired');
+    await user.click(screen.getByRole('button', { name: '从此步重跑' }));
+    expect(onRetry).toHaveBeenCalledWith('outline');
+  });
+
   it('opens a completed business artifact in its editor', async () => {
     const user = userEvent.setup();
     const onOpenArtifact = vi.fn();

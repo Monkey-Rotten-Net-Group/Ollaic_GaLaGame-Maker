@@ -12,7 +12,7 @@ use tokio::sync::{Mutex, Notify};
 
 #[cfg(test)]
 use crate::agents::router::NoChatGateway;
-use crate::agents::router::{ChatGateway, ConfiguredChatGateway};
+use crate::agents::router::{AttemptChatGateway, ChatGateway, ConfiguredChatGateway};
 use crate::agents::{AgentContext, AgentRegistry};
 #[cfg(test)]
 use crate::pipeline::asset_executor::PlaceholderAssetGeneratorFactory;
@@ -54,6 +54,7 @@ struct StepExecution<'a> {
     handle: &'a RunHandle,
     sink: &'a dyn EventSink,
     clock: &'a dyn Clock,
+    chat: &'a AttemptChatGateway<'a>,
 }
 
 /// The testable orchestrator core.
@@ -120,6 +121,12 @@ impl Pipeline {
             #[cfg(test)]
             cancel_wait_registration_hook: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_chat_gateway_for_test(mut self, chat: Arc<dyn ChatGateway>) -> Self {
+        self.chat = chat;
+        self
     }
 
     /// Cap each step's agent run with a timeout; on expiry the step fails and
@@ -506,12 +513,14 @@ impl Pipeline {
                 // and waits on pause.
                 Action::Idle => continue,
                 Action::Run { id, kind, prompt } => {
+                    let chat = AttemptChatGateway::new(self.chat.as_ref());
                     self.run_step(
                         StepExecution {
                             project_path,
                             handle: handle.as_ref(),
                             sink,
                             clock,
+                            chat: &chat,
                         },
                         id,
                         kind,
@@ -554,6 +563,7 @@ impl Pipeline {
             handle,
             sink,
             clock,
+            chat,
         } = execution;
         let _flow_resource_guard = match crate::flow_edit_lock::FlowEditGuard::acquire(
             project_path,
@@ -688,7 +698,7 @@ impl Pipeline {
         let ctx = AgentContext {
             target_scene_id,
             preceding_scene_tail: &preceding_scene_tail,
-            chat: self.chat.as_ref(),
+            chat,
             prompt: &production_brief,
             instruction: &prompt,
             synopsis: &plan.synopsis,
@@ -866,6 +876,7 @@ impl Pipeline {
             handle,
             sink,
             clock,
+            chat,
         } = execution;
         let mut state = handle.state.lock().await;
         if state.status == RunStatus::Cancelled
@@ -882,6 +893,9 @@ impl Pipeline {
                 attempt.error = Some(error.clone());
                 attempt.finished_at = Some(finished_at);
                 attempt.duration_ms = Some(finished_at.saturating_sub(attempt.started_at));
+                let usage = chat.reported_usage();
+                attempt.prompt_tokens = usage.prompt_tokens;
+                attempt.completion_tokens = usage.completion_tokens;
             }
         }
         state.status = status;
