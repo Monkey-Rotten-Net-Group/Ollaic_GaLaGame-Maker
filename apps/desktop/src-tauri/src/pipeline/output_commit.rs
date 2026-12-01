@@ -442,46 +442,52 @@ fn merge_scene_casts_from_drafts(
 }
 
 fn sync_scene_header(source: &str, chapter: &str, outline: &str) -> String {
-    let mut lines = source.lines();
-    let mut leading_comments = Vec::new();
-    let mut body = Vec::new();
-    let mut in_header = true;
-    for line in lines.by_ref() {
-        if in_header && line.trim_start().starts_with(';') {
-            let trimmed = line.trim();
-            let content = trimmed.trim_start_matches(';').trim();
-            let key = content
-                .split_once(':')
-                .map(|(key, _)| key.trim().to_ascii_lowercase());
-            if matches!(
-                key.as_deref(),
-                Some("章节" | "chapter" | "大纲" | "outline" | "描述" | "desc")
-            ) || content
-                .to_ascii_lowercase()
-                .starts_with("ollaic agent scene:")
-            {
-                continue;
-            }
-            leading_comments.push(line.to_string());
-        } else {
-            in_header = false;
-            body.push(line.to_string());
+    let (bom, source) = source
+        .strip_prefix('\u{feff}')
+        .map_or(("", source), |text| ("\u{feff}", text));
+    let line_ending = match source.split_once('\n') {
+        Some((line, _)) if line.ends_with('\r') => "\r\n",
+        _ => "\n",
+    };
+    let mut output = String::with_capacity(source.len());
+    output.push_str(bom);
+    for (key, value) in [("章节", chapter), ("大纲", outline)] {
+        let value = value
+            .split(['\r', '\n'])
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !value.is_empty() {
+            output.push_str(&format!("; {key}: {value}{line_ending}"));
         }
     }
-    let mut output = Vec::new();
-    if !chapter.trim().is_empty() {
-        output.push(format!("; 章节: {}", chapter.trim()));
+
+    let mut header_len = 0;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            header_len += line.len();
+            output.push_str(line);
+            continue;
+        }
+        let Some(comment) = trimmed.strip_prefix(';') else {
+            break;
+        };
+        header_len += line.len();
+        let key = comment
+            .trim_start_matches(';')
+            .split_once(':')
+            .map(|(key, _)| key.trim().to_ascii_lowercase());
+        if !matches!(
+            key.as_deref(),
+            Some("章节" | "chapter" | "大纲" | "outline" | "描述" | "desc" | "ollaic agent scene")
+        ) {
+            output.push_str(line);
+        }
     }
-    if !outline.trim().is_empty() {
-        output.push(format!("; 大纲: {}", outline.trim()));
-    }
-    output.extend(leading_comments);
-    output.extend(body);
-    if output.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", output.join("\n"))
-    }
+    output.push_str(&source[header_len..]);
+    output
 }
 
 pub(crate) struct OutputTransaction {
