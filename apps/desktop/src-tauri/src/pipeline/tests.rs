@@ -2095,8 +2095,9 @@ async fn scene_write_failure_fails_the_step_instead_of_claiming_success() {
 async fn multi_scene_write_failure_rolls_back_earlier_scene_files() {
     let project = fresh_project("scene_write_rollback");
     let scene_dir = project.join("game/scene");
+    let original_body = ":original;";
     std::fs::create_dir_all(&scene_dir).unwrap();
-    std::fs::write(scene_dir.join("start.txt"), ":original;").unwrap();
+    std::fs::write(scene_dir.join("start.txt"), original_body).unwrap();
     std::fs::create_dir(scene_dir.join("chapter_01.txt")).unwrap();
     let sink = RecordingSink::new();
     let clock = StepClock::new();
@@ -2121,7 +2122,7 @@ async fn multi_scene_write_failure_rolls_back_earlier_scene_files() {
     let rolled_back = std::fs::read_to_string(scene_dir.join("start.txt")).unwrap();
     assert!(rolled_back.contains("; 章节:"));
     assert!(rolled_back.contains("; 大纲:"));
-    assert!(rolled_back.ends_with(":original;\n"));
+    assert!(rolled_back.ends_with(original_body));
     drop(state);
     let plan = crate::story_plan::load_plan(&project).unwrap().unwrap();
     assert!(plan.scenes.is_empty());
