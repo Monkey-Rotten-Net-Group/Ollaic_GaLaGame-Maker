@@ -117,6 +117,11 @@ function timestamp(value: number | null | undefined) {
   return new Date(value).toLocaleString("zh-CN", { hour12: false });
 }
 
+function tokenUsage(input: number | null | undefined, output: number | null | undefined) {
+  if (input == null && output == null) return "未记录";
+  return `输入 ${input ?? "未记录"} · 输出 ${output ?? "未记录"}`;
+}
+
 function DataBlock({
   value,
   tone = "default",
@@ -338,6 +343,15 @@ export function FlowStepInspector({
         <TabsContent value="details" className="min-h-0 flex-1">
           <ScrollArea className="h-full">
             <div className="space-y-5 p-4">
+              {selected.error && (
+                <section role="alert">
+                  <div className="mb-2 flex items-center gap-2 text-xs font-medium text-destructive">
+                    <AlertTriangle className="size-3.5" aria-hidden="true" />
+                    执行失败
+                  </div>
+                  <DataBlock value={selected.error} tone="error" />
+                </section>
+              )}
               {selectedScene && (
                 <section className="rounded-lg border border-border bg-surface-container-low p-3.5 text-xs">
                   <SectionLabel>分场合约 (Scene Contract)</SectionLabel>
@@ -495,16 +509,6 @@ export function FlowStepInspector({
                 </Button>
               </section>
 
-              {selected.error && (
-                <section>
-                  <SectionLabel>错误</SectionLabel>
-                  <div className="mb-2 flex items-center gap-2 text-xs font-medium text-destructive">
-                    <AlertTriangle className="size-3.5" aria-hidden="true" />
-                    执行失败
-                  </div>
-                  <DataBlock value={selected.error} tone="error" />
-                </section>
-              )}
             </div>
           </ScrollArea>
         </TabsContent>
@@ -853,8 +857,10 @@ export function FlowStepInspector({
                         <div>
                           <dt className="text-muted-foreground">Token</dt>
                           <dd className="mt-0.5 font-mono-family">
-                            {(attempt.promptTokens ?? 0) +
-                              (attempt.completionTokens ?? 0)}
+                            {tokenUsage(
+                              attempt.promptTokens,
+                              attempt.completionTokens,
+                            )}
                           </dd>
                         </div>
                         <div>

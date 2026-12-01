@@ -892,6 +892,87 @@ fn crash_resume_rejects_an_invalid_story_plan_without_mutating_the_run() {
 // ---------- scheduler: failure ----------
 
 #[tokio::test]
+async fn failed_model_repair_persists_token_usage_separately_from_retry() {
+    struct ScriptedChat(AtomicU32);
+
+    impl crate::agents::router::ChatGateway for ScriptedChat {
+        fn complete<'a>(
+            &'a self,
+            _system: &'a str,
+            _user: &'a str,
+        ) -> Pin<
+            Box<
+                dyn Future<Output = Result<Option<crate::agents::router::ModelCompletion>, String>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async move {
+                let response = match self.0.fetch_add(1, Ordering::SeqCst) {
+                    0 => ("{}", Some(20), Some(7)),
+                    1 => ("{}", Some(30), Some(9)),
+                    2 => (
+                        r#"{"synopsis":"A complete outline brief"}"#,
+                        Some(12),
+                        Some(5),
+                    ),
+                    _ => panic!("unexpected chat call"),
+                };
+                Ok(Some((
+                    response.0.into(),
+                    "test-model".into(),
+                    response.1,
+                    response.2,
+                )))
+            })
+        }
+    }
+
+    let project = fresh_project("failed_model_usage");
+    let sink = RecordingSink::new();
+    let clock = StepClock::new();
+    let pipeline = Pipeline::with_default_agents()
+        .with_chat_gateway_for_test(Arc::new(ScriptedChat(AtomicU32::new(0))));
+    let recipe = FlowRecipe::new().step(StepDef::new("plan", StepKind::Plan));
+    let handle = pipeline
+        .create_run(&project, "usage", "brief", &recipe, &clock, &sink)
+        .unwrap();
+    pipeline
+        .execute(&project, handle.clone(), &sink, &clock)
+        .await;
+
+    let state = crate::pipeline::load_run_state(&project, "usage")
+        .unwrap()
+        .unwrap();
+    let failed = &state.find_step("plan").unwrap().history[0];
+    assert!(failed
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("automatic repair also failed"));
+    assert_eq!(
+        (failed.prompt_tokens, failed.completion_tokens),
+        (Some(50), Some(16))
+    );
+
+    handle
+        .retry_step(&project, "plan", &sink, &clock)
+        .await
+        .unwrap();
+    pipeline.execute(&project, handle, &sink, &clock).await;
+    let state = crate::pipeline::load_run_state(&project, "usage")
+        .unwrap()
+        .unwrap();
+    let history = &state.find_step("plan").unwrap().history;
+    assert_eq!(&history[0], failed);
+    assert_eq!(
+        (history[1].prompt_tokens, history[1].completion_tokens),
+        (Some(12), Some(5))
+    );
+    assert_eq!(state.status, RunStatus::Completed);
+}
+
+#[tokio::test]
 async fn failed_step_fails_run_and_skips_downstream() {
     let project = fresh_project("fail");
     let sink = Arc::new(RecordingSink::new());
@@ -3267,6 +3348,7 @@ impl Agent for GoldenOutlineAgent {
                     file: "start.txt".to_string(),
                     chapter_id: "ch1".to_string(),
                     title: "听见回声".to_string(),
+                    is_ending: None,
                     summary: "走廊广播异常重复，陆川与林夏首次相遇。".to_string(),
                     character_ids: vec!["protagonist".to_string(), "heroine".to_string()],
                     pov_character_id: Some("protagonist".to_string()),
@@ -3289,6 +3371,7 @@ impl Agent for GoldenOutlineAgent {
                     file: "decision.txt".to_string(),
                     chapter_id: "ch1".to_string(),
                     title: "锚点选择".to_string(),
+                    is_ending: None,
                     summary: "静默协议启动，面临握手承担或回到日常的关键分岔。".to_string(),
                     character_ids: vec!["protagonist".to_string(), "heroine".to_string()],
                     pov_character_id: Some("protagonist".to_string()),
@@ -3311,6 +3394,7 @@ impl Agent for GoldenOutlineAgent {
                     file: "ending_trust.txt".to_string(),
                     chapter_id: "ch2".to_string(),
                     title: "共同承担".to_string(),
+                    is_ending: None,
                     summary: "陆川选择相信林夏，两人带着代价继续追索真相。".to_string(),
                     character_ids: vec!["protagonist".to_string(), "heroine".to_string()],
                     pov_character_id: Some("protagonist".to_string()),
@@ -3333,6 +3417,7 @@ impl Agent for GoldenOutlineAgent {
                     file: "ending_depart.txt".to_string(),
                     chapter_id: "ch2".to_string(),
                     title: "归于静默".to_string(),
+                    is_ending: None,
                     summary: "陆川退回安稳日常，林夏从记忆中消逝。".to_string(),
                     character_ids: vec!["protagonist".to_string()],
                     pov_character_id: Some("protagonist".to_string()),

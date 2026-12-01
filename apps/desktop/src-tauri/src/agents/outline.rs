@@ -24,8 +24,30 @@ struct OutlineResponse {
     #[serde(default)]
     variables: Vec<VariableDef>,
     chapters: Vec<ChapterPlan>,
+    #[serde(deserialize_with = "deserialize_scene_plans")]
     scene_plans: Vec<ScenePlan>,
+    #[serde(deserialize_with = "deserialize_branches")]
     branches: BranchGraph,
+}
+
+fn deserialize_scene_plans<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ScenePlan>, D::Error> {
+    Vec::deserialize(deserializer).map_err(|error| {
+        serde::de::Error::custom(format!(
+            r#"scenePlans[].requiredBeats, forbiddenReveals, and entryState must be arrays of strings (e.g. ["The radio stops"]); isEnding must be a boolean. {error}"#
+        ))
+    })
+}
+
+fn deserialize_branches<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BranchGraph, D::Error> {
+    BranchGraph::deserialize(deserializer).map_err(|error| {
+        serde::de::Error::custom(format!(
+            r#"branches.edges[].condition must be a string (e.g. "trust>=2") or null, and effects must be an array of assignment strings (e.g. ["trust=trust+1"]). {error}"#
+        ))
+    })
 }
 
 fn fill_missing_summaries(response: &mut OutlineResponse, synopsis: &str) {
@@ -248,17 +270,25 @@ fn validate_response(response: &mut OutlineResponse, synopsis: &str) -> Result<(
         .map(|s| s.id.as_str())
         .collect();
     for scene in &response.scene_plans {
-        let out_degree = response
+        let has_outgoing_edge = response
             .branches
             .edges
             .iter()
-            .filter(|e| e.from == scene.id)
-            .count();
-        if out_degree == 0 && !scene.is_ending() {
+            .any(|edge| edge.from == scene.id);
+        if has_outgoing_edge && scene.is_ending == Some(true) {
             return Err(contract_error(
                 "$.branches.edges",
                 format!(
-                    "non-ending scene '{}' has no outgoing edges (dead end)",
+                    "ending scene '{}' has outgoing edges; remove them or set isEnding to false",
+                    scene.id
+                ),
+            ));
+        }
+        if !has_outgoing_edge && !ending_scene_ids.contains(scene.id.as_str()) {
+            return Err(contract_error(
+                "$.branches.edges",
+                format!(
+                    "non-ending scene '{}' has no outgoing edges (dead end); add an outgoing edge or set isEnding to true if the scene ends the story",
                     scene.id
                 ),
             ));
@@ -553,6 +583,7 @@ fn scene(
         file: file.to_string(),
         chapter_id: chapter_id.to_string(),
         title: title.to_string(),
+        is_ending: None,
         summary: summary.to_string(),
         character_ids: characters.iter().map(|id| id.to_string()).collect(),
         approval_status: Default::default(),
@@ -698,6 +729,92 @@ mod tests {
         let error = validate_response(&mut response, "主线").unwrap_err();
         assert!(error.0.contains("courage"));
         assert!(error.0.contains("never written in any branch effect"));
+    }
+
+    #[test]
+    fn explicitly_marked_ending_does_not_require_an_ending_keyword() {
+        let mut response: OutlineResponse = serde_json::from_str(r#"{
+            "chapters": [{"id": "ch1", "title": "夜班"}],
+            "scenePlans": [
+                {"id": "opening", "file": "start.txt", "chapterId": "ch1", "title": "相遇", "isEnding": false},
+                {"id": "outside_voice", "file": "outside_voice.txt", "chapterId": "ch1", "title": "门外的声音", "isEnding": true}
+            ],
+            "branches": {"entryScene": "opening", "edges": [{"from": "opening", "to": "outside_voice"}]}
+        }"#).unwrap();
+
+        validate_response(&mut response, "主线")
+            .expect("an explicit ending can have any safe name");
+        let saved = serde_json::to_value(&response.scene_plans).unwrap();
+        assert_eq!(saved[0]["isEnding"], false);
+        assert_eq!(saved[1]["isEnding"], true);
+
+        response.branches.edges.push(BranchEdge {
+            from: "outside_voice".into(),
+            to: "opening".into(),
+            ..Default::default()
+        });
+        let error = validate_response(&mut response, "主线").unwrap_err();
+        assert!(
+            error
+                .0
+                .contains("ending scene 'outside_voice' has outgoing edges"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn explicit_non_ending_takes_precedence_over_keyword_and_explains_missing_edge() {
+        let mut response: OutlineResponse = serde_json::from_str(r#"{
+            "chapters": [{"id": "ch1", "title": "夜班"}],
+            "scenePlans": [
+                {"id": "opening", "file": "start.txt", "chapterId": "ch1", "title": "相遇"},
+                {"id": "weekend", "file": "weekend.txt", "chapterId": "ch1", "title": "周末", "isEnding": false}
+            ],
+            "branches": {"entryScene": "opening", "edges": [{"from": "opening", "to": "weekend"}]}
+        }"#).unwrap();
+
+        let error = validate_response(&mut response, "主线").unwrap_err();
+        assert!(error.0.contains("non-ending scene 'weekend'"), "{error:?}");
+        assert!(
+            error
+                .0
+                .contains("add an outgoing edge or set isEnding to true"),
+            "{error:?}"
+        );
+
+        response.scene_plans[1].is_ending = None;
+        validate_response(&mut response, "主线")
+            .expect("older responses retain the keyword fallback");
+    }
+
+    #[test]
+    fn malformed_model_fields_report_expected_json_shapes_for_repair() {
+        let mut raw = serde_json::json!({
+            "chapters": [],
+            "scenePlans": [{
+                "id": "opening", "file": "start.txt", "chapterId": "ch1", "title": "相遇",
+                "entryState": [{"location": "classroom"}]
+            }],
+            "branches": {"entryScene": "opening", "edges": []}
+        });
+        let error = serde_json::from_value::<OutlineResponse>(raw.clone())
+            .err()
+            .expect("object entries must fail")
+            .to_string();
+        assert!(
+            error.contains("entryState must be arrays of strings"),
+            "{error}"
+        );
+
+        raw["scenePlans"][0]["entryState"] = serde_json::json!(["The radio is on"]);
+        raw["branches"]["edges"] = serde_json::json!([
+            {"from": "opening", "to": "outside_voice", "effects": [{"trust": 1}]}
+        ]);
+        let error = serde_json::from_value::<OutlineResponse>(raw)
+            .err()
+            .expect("object effects must fail")
+            .to_string();
+        assert!(error.contains(r#"["trust=trust+1"]"#), "{error}");
     }
 
     #[test]

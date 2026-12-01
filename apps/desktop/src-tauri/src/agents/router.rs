@@ -2,10 +2,11 @@ use serde::de::DeserializeOwned;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Mutex;
 
 use super::AgentError;
 
-type ModelCompletion = (String, String, Option<u32>, Option<u32>);
+pub(crate) type ModelCompletion = (String, String, Option<u32>, Option<u32>);
 
 pub trait ChatGateway: Send + Sync {
     fn complete<'a>(
@@ -24,6 +25,63 @@ impl ChatGateway for ConfiguredChatGateway {
         user: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Option<ModelCompletion>, String>> + Send + 'a>> {
         Box::pin(crate::ai::commands::complete_agent_text(system, user))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ChatTokenUsage {
+    pub prompt_tokens: Option<u32>,
+    pub completion_tokens: Option<u32>,
+}
+
+/// Records provider responses even when validation or output persistence fails later.
+pub(crate) struct AttemptChatGateway<'a> {
+    gateway: &'a dyn ChatGateway,
+    usage: Mutex<Option<ChatTokenUsage>>,
+}
+
+impl<'a> AttemptChatGateway<'a> {
+    pub(crate) fn new(gateway: &'a dyn ChatGateway) -> Self {
+        Self {
+            gateway,
+            usage: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn reported_usage(&self) -> ChatTokenUsage {
+        self.usage.lock().unwrap().unwrap_or_default()
+    }
+}
+
+impl ChatGateway for AttemptChatGateway<'_> {
+    fn complete<'a>(
+        &'a self,
+        system: &'a str,
+        user: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<ModelCompletion>, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let response = self.gateway.complete(system, user).await;
+            if let Ok(Some((_, _, prompt_tokens, completion_tokens))) = &response {
+                let mut usage = self.usage.lock().unwrap();
+                let reported = ChatTokenUsage {
+                    prompt_tokens: *prompt_tokens,
+                    completion_tokens: *completion_tokens,
+                };
+                *usage = Some(usage.map_or(reported, |previous| {
+                    ChatTokenUsage {
+                        prompt_tokens: previous
+                            .prompt_tokens
+                            .zip(reported.prompt_tokens)
+                            .map(|(a, b)| a.saturating_add(b)),
+                        completion_tokens: previous
+                            .completion_tokens
+                            .zip(reported.completion_tokens)
+                            .map(|(a, b)| a.saturating_add(b)),
+                    }
+                }));
+            }
+            response
+        })
     }
 }
 

@@ -146,6 +146,7 @@ export interface ScenePlan {
   file: string;
   chapterId: string;
   title: string;
+  isEnding?: boolean;
   summary: string;
   characterIds: string[];
   locationId?: string | null;

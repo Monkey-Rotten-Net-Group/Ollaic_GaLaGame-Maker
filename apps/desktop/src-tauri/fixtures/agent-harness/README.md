@@ -59,8 +59,9 @@ prompt，如果你的项目上下文本身含有不该进仓库的内容，它�
 
 真实录制，provider `deepseek` / 模型 `deepseek-v4-flash`：
 
-- `outline-deepseek` — 单 Agent 回归：一次 Plotter 调用，带 `plan.json` /
-  `fixture.json` / `expected.json`。
+- `outline-deepseek` — 单 Agent 回归：Plotter 生成和自动修复，带 `plan.json` /
+  `fixture.json` / `expected.json`。离线回归的第二轮请求包含新版分支字段说明，
+  两轮响应均保留历史实录。原始第二轮请求见 `60bec9e` 中的同一文件。
 - `full-plan` … `full-assetPlan` — 整条链路，由内置覆盖 Brief
   （`harness::chain::COVERAGE_BRIEF`）驱动，6 盒共 6 次模型调用。
 - `repair-outline-deepseek` — 真实 DeepSeek 双轮录音。首轮中文场景文件名不满足

@@ -147,6 +147,8 @@ pub struct ScenePlan {
     pub file: String,
     pub chapter_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_ending: Option<bool>,
     #[serde(default)]
     pub summary: String,
     #[serde(default)]
@@ -180,6 +182,7 @@ impl Default for ScenePlan {
             file: String::new(),
             chapter_id: String::new(),
             title: String::new(),
+            is_ending: None,
             summary: String::new(),
             character_ids: Vec::new(),
             location_id: None,
@@ -198,6 +201,9 @@ impl Default for ScenePlan {
 
 impl ScenePlan {
     pub fn is_ending(&self) -> bool {
+        if let Some(is_ending) = self.is_ending {
+            return is_ending;
+        }
         let id = self.id.to_lowercase();
         let file = self.file.to_lowercase();
         let title = self.title.to_lowercase();
