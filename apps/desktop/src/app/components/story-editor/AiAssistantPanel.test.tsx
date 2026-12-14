@@ -212,3 +212,70 @@ describe('AiAssistantPanel scope selector and prompt submission', () => {
     expect(screen.getByText('场景级')).toBeInTheDocument();
   });
 });
+
+describe('AiAssistantPanel on-demand shell', () => {
+  it('shows the next step instead of a greeting when nothing was asked yet', () => {
+    render(
+      <AiAssistantPanel
+        aiAgent={makeAgentMock({ messages: [] })}
+        projectPath="/tmp/proj"
+        sceneHeaders={{}}
+        currentSceneName="start.txt"
+        selectedNode={null}
+        onOpenSettings={vi.fn()}
+        onOpenMemory={vi.fn()}
+        onSend={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('还没有对话。')).toBeInTheDocument();
+    expect(screen.queryByText(/故事编辑助手/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/分场制作/)).not.toBeInTheDocument();
+  });
+
+  it('pins the panel through the header control', async () => {
+    const onTogglePinned = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <AiAssistantPanel
+        aiAgent={makeAgentMock({ messages: [] })}
+        projectPath="/tmp/proj"
+        sceneHeaders={{}}
+        currentSceneName="start.txt"
+        selectedNode={null}
+        pinned={false}
+        onTogglePinned={onTogglePinned}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onOpenMemory={vi.fn()}
+        onSend={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: '固定面板' }));
+    expect(onTogglePinned).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the pinned state to assistive technology', () => {
+    render(
+      <AiAssistantPanel
+        aiAgent={makeAgentMock({ messages: [] })}
+        projectPath="/tmp/proj"
+        sceneHeaders={{}}
+        currentSceneName="start.txt"
+        selectedNode={null}
+        pinned
+        onTogglePinned={vi.fn()}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onOpenMemory={vi.fn()}
+        onSend={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '取消固定' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+});

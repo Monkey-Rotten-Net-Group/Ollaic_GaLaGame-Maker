@@ -9,12 +9,10 @@ import { resolveEffectiveEditScope, type AiEditScope } from '../../lib/story-age
 import { useChatModelSelection } from '../../hooks/useChatModelSelection';
 import { useAiAgent } from '../../hooks/useAiAgent';
 import { getConfiguredModels } from '../../lib/ai-models';
-import type { useFlowRunController } from '../../hooks/useFlowRunController';
 import { AiMessageBubble } from '../AiMessageBubble';
 import { ChangeSetCard } from '../AiPendingCard';
 import { ConflictCard, ErrorCard, MissingAssetCard } from '../AiStatusCard';
 import { AiAttachmentTray, AiUploadsButton } from '../AiUploadsPanel';
-import { WorkflowPlanCard } from './WorkflowPlanCard';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
@@ -32,15 +30,14 @@ export interface AiAssistantPanelProps {
   selectedNodeIndex?: number;
   onClearContext?: () => void;
   onClose?: () => void;
-  onToggleWorkflowBoard?: () => void;
+  /** Whether the panel stays open across launches. */
+  pinned?: boolean;
+  onTogglePinned?: () => void;
   onInsertSnippet?: (text: string) => void;
   onDiffSnippet?: (text: string) => void;
   onOpenSettings: () => void;
   onOpenMemory: () => void;
   onSend: (text: string) => void;
-  workflowController?: ReturnType<typeof useFlowRunController>;
-  onOpenWorkflowBoard?: () => void;
-  onPreviewScene?: (sceneId: string) => void;
   embedded?: boolean;
   disabled?: boolean;
 }
@@ -315,15 +312,13 @@ export function AiAssistantPanel({
   selectedNodeIndex,
   onClearContext,
   onClose,
-  onToggleWorkflowBoard,
+  pinned = false,
+  onTogglePinned,
   onInsertSnippet,
   onDiffSnippet,
   onOpenSettings,
   onOpenMemory,
   onSend,
-  workflowController,
-  onOpenWorkflowBoard,
-  onPreviewScene,
   embedded = false,
   disabled = false,
 }: AiAssistantPanelProps) {
@@ -498,6 +493,18 @@ export function AiAssistantPanel({
           >
             <Brain className="size-4 text-primary" />
           </button>
+          {onTogglePinned && (
+            <button
+              type="button"
+              onClick={onTogglePinned}
+              aria-pressed={pinned}
+              aria-label={pinned ? '取消固定' : '固定面板'}
+              title={pinned ? '取消固定（下次启动不再自动打开）' : '固定面板（下次启动自动打开）'}
+              className="ollaic-icon-button h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-surface-container transition-all disabled:opacity-40"
+            >
+              <Pin className={`size-4 ${pinned ? 'text-primary' : ''}`} />
+            </button>
+          )}
           {onClose && (
             <button
               type="button"
@@ -591,17 +598,16 @@ export function AiAssistantPanel({
       )}
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        {workflowController && (
-          <WorkflowPlanCard
-            controller={workflowController}
-            onOpenWorkflowBoard={onOpenWorkflowBoard}
-            onPreviewScene={onPreviewScene}
-          />
-        )}
         <div
           className="space-y-3"
           ref={(element) => { element?.toggleAttribute('inert', disabled || aiAgent.busy || aiAgent.committing || !!aiAgent.pendingChangeSet); }}
         >
+          {aiAgent.messages.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              <span>还没有对话。</span>
+              {selectedNode ? '直接提问，会带上当前选中的这一句。' : '选中一句台词再提问，或直接描述要改什么。'}
+            </p>
+          )}
           {aiAgent.messages.map((message) => (
             <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <AiMessageBubble

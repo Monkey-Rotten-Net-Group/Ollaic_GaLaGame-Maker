@@ -587,6 +587,53 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
     });
   });
 
+  it("reports the inspector and drops it when another panel claims the sidebar", async () => {
+    const failed = runState("failed");
+    failed.steps[0].status = "failed";
+    mockedInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "pipeline_get_capabilities")
+        return Promise.resolve({
+          chatError: null,
+          assetError: null,
+        } as unknown);
+      if (cmd === "pipeline_list_runs")
+        return Promise.resolve([failed] as unknown);
+      if (cmd === "pipeline_get_state")
+        return Promise.resolve(failed as unknown);
+      return Promise.resolve(undefined);
+    });
+    const onInspectorOpenChange = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <FlowBoard
+        projectPath="/tmp/proj"
+        onInspectorOpenChange={onInspectorOpenChange}
+        claimSidebarToken={0}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "查看故事规划" }),
+    );
+    expect(onInspectorOpenChange).toHaveBeenLastCalledWith(true);
+
+    rerender(
+      <FlowBoard
+        projectPath="/tmp/proj"
+        onInspectorOpenChange={onInspectorOpenChange}
+        claimSidebarToken={1}
+      />,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "查看故事规划" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("complementary", { name: "plan 步骤检查器" }),
+    ).not.toBeInTheDocument();
+    expect(onInspectorOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("renders Stage 2 Scene Production Queue, preserves Stage 1 summary during scene runs, and triggers scene operations", async () => {
     const planWithScenes = {
       version: 1,
