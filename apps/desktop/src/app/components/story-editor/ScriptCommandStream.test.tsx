@@ -150,3 +150,95 @@ describe('ScriptCommandStream compact view', () => {
     expect(props.onSelectNode).toHaveBeenCalledExactlyOnceWith(nodes[0]);
   });
 });
+describe('ScriptCommandStream production comments', () => {
+  const productionNodes: WebGalNode[] = [
+    {
+      id: 'c1',
+      type: 'comment',
+      content: 'Ollaic Agent scene: opening',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+    {
+      id: 'd1',
+      type: 'dialogue',
+      character: '陆川',
+      content: '……',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+    {
+      id: 'c2',
+      type: 'comment',
+      content: 'ollaic-asset-task: bg_opening.png',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+    {
+      id: 'bg',
+      type: 'changeBg',
+      asset: 'bg_opening.png',
+      content: '',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+    {
+      id: 'd2',
+      type: 'dialogue',
+      character: '陆川',
+      content: '检票了。',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+  ];
+
+  it('folds production comments by default and reveals them on demand', async () => {
+    const user = userEvent.setup();
+    renderStream({ nodes: productionNodes });
+    expect(screen.queryByText(/Ollaic Agent scene/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ollaic-asset-task/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /本场有 2 条制作注释/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /本场有 2 条制作注释/ }));
+    expect(screen.getByText(/Ollaic Agent scene/)).toBeInTheDocument();
+    expect(screen.getByText(/ollaic-asset-task/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /本场有 2 条制作注释/ }));
+    expect(screen.queryByText(/Ollaic Agent scene/)).not.toBeInTheDocument();
+  });
+
+  it('never names a section after a production comment', async () => {
+    const user = userEvent.setup();
+    renderStream({ nodes: productionNodes });
+    await user.click(screen.getByRole('button', { name: /本场有 2 条制作注释/ }));
+    expect(screen.getByText(/小节 1 · bg opening/)).toBeInTheDocument();
+    expect(screen.queryByText(/Ollaic Agent scene: opening/)).toBeInTheDocument();
+  });
+
+  it('keeps an author comment visible and searchable', () => {
+    const { update } = renderStream({
+      nodes: [
+        ...productionNodes,
+        {
+          id: 'c3',
+          type: 'comment',
+          content: '作者备注：这里放慢',
+          flags: [],
+          position: { x: 0, y: 0 },
+          connections: [],
+        },
+      ],
+    });
+    expect(screen.getByText(/作者备注/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /本场有 2 条制作注释/ })).toBeInTheDocument();
+
+    update({ searchQuery: 'asset-task' });
+    expect(screen.getByText(/ollaic-asset-task/)).toBeInTheDocument();
+    expect(screen.queryByText(/作者备注/)).not.toBeInTheDocument();
+  });
+});

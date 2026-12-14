@@ -18,8 +18,10 @@ import {
   openProject, getScenePath, createScene,
   setRuntimeTemplateDir,
   writeFileText, deleteScene, renameScene,
+  readFileText,
   type ProjectInfo,
 } from '../lib/webgal-ipc';
+import { rememberHandSavedScene } from '../lib/scene-hand-edits';
 import { listCharacters, listCharacterNames } from '../lib/character-ipc';
 import type { Character } from '../lib/character-types';
 import { characterColor } from '../lib/character-editing';
@@ -481,6 +483,18 @@ export function StoryEditor() {
   // 场景背景卡片同步只在保存时进行（见 handleSave），避免用户逐字输入文件名
   // 时把 t / te / tes 等中间状态都建成卡片。
 
+  // Record that a scene file on disk is exactly what the author saved, so a
+  // production rerun asks before overwriting it.
+  const markHandSaved = useCallback(async (sceneFile: string) => {
+    if (!projectPath) return;
+    try {
+      const text = await readFileText(await getScenePath(projectPath, sceneFile));
+      rememberHandSavedScene(projectPath, sceneFile, text);
+    } catch (error) {
+      console.warn('[scene] could not record hand-saved scene:', error);
+    }
+  }, [projectPath]);
+
   // ---------------------------------------------------------------------------
   // Save
   // ---------------------------------------------------------------------------
@@ -502,6 +516,7 @@ export function StoryEditor() {
         // Save to project's game/scene/ directory
         const scenePath = await getScenePath(projectPath, currentSceneName);
         await saveScene(scenePath, nodesToSave);
+        await markHandSaved(currentSceneName);
         await syncSceneBackgroundCard(currentSceneName, nodesToSave);
       } else {
         // No project open, prompt user to pick a save location.
@@ -545,6 +560,7 @@ export function StoryEditor() {
     currentSceneName,
     editorCommitCoordinator,
     loading,
+    markHandSaved,
     refreshSceneGraph,
     updateSceneLinks,
     nodes,
@@ -832,6 +848,24 @@ export function StoryEditor() {
     setPreviewStarted(true);
     runtimePreview.jump(sceneFile, nodeIndex + 1, { scriptChanging });
   }, [currentSceneName, dirtyRef, handleSave, preferredDockLayout, runtimePreview]);
+
+  // Edit one line of a scene file from the workflow node review.
+  const editSceneLine = useCallback(async (sceneFile: string, nodeIndex: number, text: string) => {
+    if (!projectPath) return;
+    if (sceneFile === currentSceneName && dirtyRef.current && !(await handleSave())) return;
+    const scenePath = await getScenePath(projectPath, sceneFile);
+    const loaded = await loadScene(scenePath);
+    const target = loaded[nodeIndex];
+    if (!target || (target.type !== 'dialogue' && target.type !== 'narrator')) return;
+    const next = loaded.map((node, index) => (index === nodeIndex ? { ...node, content: text } : node));
+    await saveScene(scenePath, next);
+    await markHandSaved(sceneFile);
+    if (sceneFile === currentSceneName) {
+      setNodes(next);
+      setScriptSource(await serializeScene(next));
+      setDirty(false);
+    }
+  }, [currentSceneName, dirtyRef, handleSave, markHandSaved, projectPath, setDirty, setNodes, setScriptSource]);
 
   const playTextDemo = useCallback(() => {
     const storyPlan = flow.plan;
@@ -1168,6 +1202,7 @@ export function StoryEditor() {
         const draft = editorCommitCoordinator.getDraft<WebGalNode[]>(scene);
         if (!draft || !projectPath) continue;
         await saveScene(await getScenePath(projectPath, scene), draft);
+        await markHandSaved(scene);
         editorCommitCoordinator.deleteDraft(scene);
       }
       await editorCommitCoordinator.beginCommit(projectInfo?.scenes ?? [currentSceneName]);
@@ -1447,6 +1482,10 @@ export function StoryEditor() {
                           blocked={Boolean(editingAgentBlocked || workflowSyncRequired || (dirty && ['running', 'paused'].includes(flow.state.runStatus)))}
                           onClose={toggleWorkflowBoard}
                           onPlayTextDemo={playTextDemo}
+                          onPlayFromLine={(sceneFile, nodeIndex) => {
+                            void playFromNode(sceneFile, nodeIndex);
+                          }}
+                          onEditSceneLine={editSceneLine}
                           onOpenArtifact={(step, plan) => {
                             if (step.kind === 'character' || step.kind === 'asset') {
                               guardedNavigate(() => navigate(`/editor/${projectId}/assets${step.kind === 'character' ? '?tab=character' : ''}`));

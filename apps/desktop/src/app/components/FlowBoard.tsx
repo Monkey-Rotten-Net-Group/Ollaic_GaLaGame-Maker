@@ -56,6 +56,14 @@ export interface FlowBoardProps {
   projectPath: string;
   onOpenArtifact?: (step: FlowStepView, plan: StoryPlan | null) => void;
   onPlayTextDemo?: () => void;
+  /** Plays the script from one node of a scene file, from the node review. */
+  onPlayFromLine?: (sceneFile: string, nodeIndex: number) => void;
+  /** Saves one edited line of a scene file, from the node review. */
+  onEditSceneLine?: (
+    sceneFile: string,
+    nodeIndex: number,
+    text: string,
+  ) => Promise<void>;
 }
 
 function formatElapsed(milliseconds: number) {
@@ -97,6 +105,8 @@ export function FlowBoardView({
   projectPath,
   onOpenArtifact,
   onPlayTextDemo,
+  onPlayFromLine,
+  onEditSceneLine,
   controller,
   onClose,
   embedded = false,
@@ -979,6 +989,16 @@ export function FlowBoardView({
               key={selectedScene?.id ?? selectedStep?.id}
               selected={selectedStep}
               selectedScene={selectedScene}
+              projectPath={projectPath}
+              plan={plan}
+              assetInventory={assetInventory}
+              onPlayFromLine={onPlayFromLine}
+              onEditSceneLine={onEditSceneLine}
+              onPreviewScene={
+                onPlayFromLine
+                  ? (scene) => onPlayFromLine(scene.file, 0)
+                  : undefined
+              }
               onRunScene={runScene}
               onApproveScene={approveScene}
               onUnlockScene={unlockScene}

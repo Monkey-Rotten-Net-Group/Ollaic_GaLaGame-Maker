@@ -1,8 +1,29 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlowStepView } from '../lib/flow-state';
+import type { ScenePlan } from '../lib/pipeline-types';
+import { rememberHandSavedScene } from '../lib/scene-hand-edits';
 import { FlowStepInspector } from './FlowStepInspector';
+
+vi.mock('../lib/webgal-ipc', () => ({
+  getScenePath: vi.fn(async (project: string, file: string) => `${project}/game/scene/${file}`),
+  readFileText: vi.fn(async () => 'hand saved text'),
+  parseScene: vi.fn(async () => []),
+}));
+
+const openingScene: ScenePlan = {
+  id: 'opening',
+  file: 'opening.txt',
+  chapterId: 'ch1',
+  title: '站台',
+  summary: '陆川在站台等车。',
+  characterIds: [],
+};
+
+beforeEach(() => {
+  localStorage.clear();
+});
 
 const step: FlowStepView = {
   id: 'outline',
@@ -57,20 +78,22 @@ describe('FlowStepInspector', () => {
     );
 
     expect(screen.getByRole('complementary', { name: 'outline 步骤检查器' })).toBeInTheDocument();
-    expect(screen.getByText('故事规划')).toBeInTheDocument();
+    expect(screen.getByText('章节大纲')).toBeInTheDocument();
+    // The work is what the author sees first; the raw output stays in the technical details.
+    expect(screen.queryByText(/"chapters": \[/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('outline 步骤 Prompt')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: '技术详情' }));
     await user.clear(screen.getByLabelText('outline 步骤 Prompt'));
     await user.type(screen.getByLabelText('outline 步骤 Prompt'), '改成三幕式大纲');
     await user.click(screen.getByRole('button', { name: '保存并重跑' }));
     expect(onPromptRerun).toHaveBeenCalledWith('outline', '改成三幕式大纲');
-    await user.click(screen.getByRole('tab', { name: '输出' }));
     expect(screen.getByText(/"chapters": \[/)).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: '记录' }));
     expect(screen.getByText('plain text fallback')).toBeInTheDocument();
     expect(screen.getByText('20 ms')).toBeInTheDocument();
     expect(screen.getByText('synopsis updated')).toBeInTheDocument();
     expect(screen.getByText('输出经过规范化')).toBeInTheDocument();
     expect(screen.getByText('fallback-agent')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: '日志' }));
     expect(screen.getByText('执行完成')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '从此步重跑' }));
@@ -111,7 +134,7 @@ describe('FlowStepInspector', () => {
         onPromptRerun={vi.fn()}
       />,
     );
-    await user.click(screen.getByRole('tab', { name: '记录' }));
+    await user.click(screen.getByRole('tab', { name: '技术详情' }));
     const tokenRow = screen.getByText('Token').nextElementSibling;
     expect(tokenRow).toHaveTextContent(label);
   });
@@ -216,14 +239,15 @@ describe('FlowStepInspector', () => {
       />,
     );
 
-    await user.click(screen.getByRole('tab', { name: '输出' }));
     expect(screen.getByRole('list', { name: '资产任务列表' })).toBeInTheDocument();
     expect(screen.getByText('黄昏时的空教室')).toBeInTheDocument();
     expect(screen.getByText('重试 1')).toBeInTheDocument();
     expect(screen.getByText('background · 已完成')).toBeInTheDocument();
     expect(screen.getByText('正式素材 bg_opening.png')).toBeInTheDocument();
     expect(screen.getByText('provider timeout')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: '技术详情' }));
     expect(screen.getByText(/"queued": 2/)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: '作品' }));
 
     const preview = screen.getByRole('button', { name: '预览 bg_opening 候选 1' });
     const promote = screen.getByRole('button', { name: '应用 bg_opening 候选 1 到素材库' });
@@ -285,7 +309,6 @@ describe('FlowStepInspector', () => {
           }}
         />,
       );
-      await user.click(screen.getByRole('tab', { name: '输出' }));
       expect(screen.getByText('figure · 待补充素材')).toBeInTheDocument();
       expect(screen.queryByText(/候选 1/)).not.toBeInTheDocument();
       expect(screen.queryByText(/占位素材/)).not.toBeInTheDocument();
@@ -322,7 +345,6 @@ describe('FlowStepInspector', () => {
         }}
       />,
     );
-    await user.click(screen.getByRole('tab', { name: '输出' }));
     expect(screen.getByText('background · 生成中')).toBeInTheDocument();
     expect(screen.queryByText('占位素材 bg_opening.png')).not.toBeInTheDocument();
   });
@@ -377,7 +399,6 @@ describe('FlowStepInspector', () => {
       />,
     );
 
-    await user.click(screen.getByRole('tab', { name: '输出' }));
     expect(screen.getByText(/BGM\/音效不支持 AI 生成/)).toBeInTheDocument();
     expect(screen.getByText(/等待供应商配置/)).toBeInTheDocument();
 
@@ -386,5 +407,71 @@ describe('FlowStepInspector', () => {
     await user.click(bind);
     expect(onBindImportedAudio).toHaveBeenCalledWith('bgm_theme', 'bgm_theme.mp3');
     expect(await screen.findByRole('alert')).toHaveTextContent('imported binding failed');
+  });
+});
+
+describe('FlowStepInspector truth and hand edits', () => {
+  it('labels a downgraded step as a sample instead of done', () => {
+    render(
+      <FlowStepInspector
+        selected={{ ...step, status: 'succeeded', output: '{"synopsis":"模板","downgrade":"local-template"}' }}
+        busy={false}
+        detached={false}
+        onClose={vi.fn()}
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+        onPromptRerun={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('降级样例，需确认')).toBeInTheDocument();
+    expect(screen.queryByText('已完成')).not.toBeInTheDocument();
+  });
+
+  it('asks before a rerun overwrites a scene the author saved by hand', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    rememberHandSavedScene('/proj', 'opening.txt', 'hand saved text');
+    render(
+      <FlowStepInspector
+        selected={{ ...step, id: 'scene', status: 'succeeded' }}
+        selectedScene={openingScene}
+        projectPath="/proj"
+        busy={false}
+        detached={false}
+        onClose={vi.fn()}
+        onRetry={onRetry}
+        onSkip={vi.fn()}
+        onPromptRerun={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '从此步重跑' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('重跑会覆盖你的手改');
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(onRetry).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '从此步重跑' }));
+    await user.click(await screen.findByRole('button', { name: '仍然重跑' }));
+    expect(onRetry).toHaveBeenCalledWith('scene');
+  });
+
+  it('reruns without asking when the scene was not hand-edited', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    render(
+      <FlowStepInspector
+        selected={{ ...step, id: 'scene', status: 'succeeded' }}
+        selectedScene={openingScene}
+        projectPath="/proj"
+        busy={false}
+        detached={false}
+        onClose={vi.fn()}
+        onRetry={onRetry}
+        onSkip={vi.fn()}
+        onPromptRerun={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '从此步重跑' }));
+    expect(onRetry).toHaveBeenCalledWith('scene');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 });

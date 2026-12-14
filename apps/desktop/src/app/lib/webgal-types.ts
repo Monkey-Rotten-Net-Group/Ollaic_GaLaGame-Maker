@@ -197,6 +197,27 @@ export function isMetadataComment(node: WebGalNode): boolean {
   return METADATA_KEYS.has(node.content.slice(0, colon).trim().toLowerCase());
 }
 
+/**
+ * Comment lines the production pipeline writes for itself: scene markers,
+ * asset task ids and staging commands that only exist until a real asset binds.
+ * They carry no story text, so the editor folds them away from the script.
+ */
+const MACHINE_COMMENT_PREFIXES = [
+  'Ollaic Agent scene:',
+  'Planned assets in this production:',
+  'Ollaic Scene Staging',
+  'ollaic-asset-task:',
+  'ollaic-background-staging:',
+  'ollaic-figure-staging:',
+];
+
+/** Returns true if a comment node is a machine-written production marker. */
+export function isMachineComment(node: WebGalNode): boolean {
+  if (node.type !== 'comment') return false;
+  const content = node.content.trim();
+  return MACHINE_COMMENT_PREFIXES.some((prefix) => content.startsWith(prefix));
+}
+
 /** A scene-to-scene jump derived from a node in the source scene. */
 export interface SceneLink {
   target: string;

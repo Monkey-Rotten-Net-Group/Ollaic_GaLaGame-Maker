@@ -167,6 +167,66 @@ function textDemoPlan(scenes: string[]) {
   };
 }
 
+describe("FlowBoard node review", () => {
+  it("edits a line on the node and plays from it", async () => {
+    const plan = textDemoPlan(["start.txt"]);
+    mockedInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "pipeline_get_capabilities")
+        return Promise.resolve({
+          chatError: null,
+          assetError: null,
+        } as unknown);
+      if (cmd === "pipeline_list_runs")
+        return Promise.resolve([runState("completed")] as unknown);
+      if (cmd === "pipeline_get_state")
+        return Promise.resolve(runState("completed") as unknown);
+      if (cmd === "pipeline_get_plan") return Promise.resolve(plan as unknown);
+      if (cmd === "read_file_text")
+        return Promise.resolve("林夏:门好像是锁着的。;" as unknown);
+      if (cmd === "parse_scene")
+        return Promise.resolve([
+          {
+            id: "1",
+            type: "dialogue",
+            character: "林夏",
+            content: "门好像是锁着的。",
+            flags: [],
+            position: { x: 0, y: 0 },
+            connections: [],
+          },
+        ] as unknown);
+      return Promise.resolve(undefined);
+    });
+    const onPlayFromLine = vi.fn();
+    const onEditSceneLine = vi.fn(async () => {});
+    const user = userEvent.setup();
+    render(
+      <FlowBoard
+        projectPath="/tmp/proj"
+        onPlayFromLine={onPlayFromLine}
+        onEditSceneLine={onEditSceneLine}
+      />,
+    );
+
+    await user.click(await screen.findByText("站台"));
+    const line = await screen.findByDisplayValue("门好像是锁着的。");
+    await user.clear(line);
+    await user.type(line, "门其实没锁。");
+    await user.click(
+      screen.getByRole("button", { name: "从此句试玩：第 1 行" }),
+    );
+
+    await vi.waitFor(() =>
+      expect(onEditSceneLine).toHaveBeenCalledWith(
+        "start.txt",
+        0,
+        "门其实没锁。",
+      ),
+    );
+    expect(onPlayFromLine).toHaveBeenCalledWith("start.txt", 0);
+  });
+});
+
 describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
   it("disables Stage 1 launch while the brief is empty", () => {
     render(<FlowBoard projectPath="/tmp/proj" />);
@@ -415,7 +475,6 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
     await user.click(
       screen.getByRole("button", { name: "查看media-production" }),
     );
-    await user.click(screen.getByRole("tab", { name: "输出" }));
     await user.click(
       screen.getByRole("button", { name: "应用 bg 候选 1 到素材库" }),
     );
@@ -509,6 +568,7 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
     await user.click(
       await screen.findByRole("button", { name: "查看故事规划" }),
     );
+    await user.click(screen.getByRole("tab", { name: "技术详情" }));
     const promptEditor = screen.getByLabelText("plan 步骤 Prompt");
     await user.clear(promptEditor);
     await user.type(promptEditor, "突出女主冲突与选择");
