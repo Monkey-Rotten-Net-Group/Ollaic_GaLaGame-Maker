@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -18,11 +19,19 @@ import { FlowStepInspector } from "./FlowStepInspector";
 import { PipelineEventLedger } from "./PipelineEventLedger";
 import { AiSettingsDialog } from "./AiSettingsDialog";
 import { Button } from "./ui/button";
-import { Progress } from "./ui/progress";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 import type { FlowStepView } from "../lib/flow-state";
 import { stepDescription, stepTitle } from "../lib/flow-presentation";
+import {
+  assetCoverage,
+  briefDeviation,
+  producedStoryText,
+  runLabel,
+  scriptCoverage,
+  stepTruth,
+  textPlayability,
+} from "../lib/production-status";
 import {
   assetQueueDeleteArtifact,
   assetQueuePromoteArtifact,
@@ -32,32 +41,10 @@ import {
 import { isAssetQueueStep } from "../lib/pipeline-types";
 import type {
   RunState,
-  RunStatus,
-  StepStatus,
   StoryPlan,
 } from "../lib/pipeline-types";
 import { useFlowRunController } from "../hooks/useFlowRunController";
 import { SceneProductionQueue } from "./flow-board/SceneProductionQueue";
-
-const RUN_STATUS: Record<RunStatus, string> = {
-  idle: "待创建",
-  running: "生产中",
-  paused: "已暂停",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已停止",
-  timeout: "已超时",
-  persistenceFailed: "状态保存失败",
-};
-
-const STEP_STATUS: Record<StepStatus, string> = {
-  pending: "待运行",
-  running: "运行中",
-  succeeded: "已完成",
-  failed: "失败",
-  awaitingInput: "待输入",
-  skipped: "已跳过",
-};
 
 const STAGE1_PREVIEW_STEPS = [
   "plan",
@@ -101,15 +88,6 @@ function summarizeStep(step: FlowStepView) {
     /* Plain text is a useful summary too. */
   }
   return step.output;
-}
-
-function isDowngraded(step: FlowStepView) {
-  if (step.history.some((attempt) => Boolean(attempt.downgrade))) return true;
-  try {
-    return Boolean(step.output && JSON.parse(step.output).downgrade);
-  } catch {
-    return false;
-  }
 }
 
 export function FlowBoard(props: FlowBoardProps) {
@@ -160,6 +138,7 @@ export function FlowBoardView({
     updateAssetArtifact,
     bindImportedAudio,
     importedAudioByDir,
+    assetInventory,
   } = controller;
   const [newConfiguration, setNewConfiguration] = useState(false);
   const [capabilities, setCapabilities] = useState<FlowCapabilities | null>(
@@ -291,9 +270,16 @@ export function FlowBoardView({
   const finishedSteps = executedSteps.filter(
     (step) => step.status === "succeeded" || step.status === "failed",
   ).length;
-  const progress = executedSteps.length
-    ? Math.round((finishedSteps / executedSteps.length) * 100)
-    : 0;
+  const coverage = scriptCoverage(plan ?? {});
+  const playability = textPlayability(plan ?? {});
+  const assets = assetCoverage(
+    assetQueue?.tasks.length ? assetQueue.tasks : (plan?.assetPlan ?? []),
+    assetInventory,
+  );
+  const deviation =
+    plan && plan.sceneDrafts?.length
+      ? briefDeviation(plan.prompt, producedStoryText(plan))
+      : null;
   const elapsed =
     state.startedAt == null
       ? 0
@@ -424,26 +410,40 @@ export function FlowBoardView({
             )}
           </div>
         </div>
-        {!configuring && state.runId && (
+        {!configuring && (state.runId || hasPlanScenes) && (
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-            <strong
-              data-testid="flow-run-status"
-              className={
-                state.runStatus === "failed"
-                  ? "text-destructive"
-                  : "text-primary"
-              }
-            >
-              {RUN_STATUS[state.runStatus]}
-            </strong>
-            <span>
-              {finishedSteps}/{executedSteps.length} 步骤已处理
+            {state.runId && (
+              <strong
+                data-testid="flow-run-status"
+                className={
+                  state.runStatus === "failed"
+                    ? "text-destructive"
+                    : "text-primary"
+                }
+              >
+                {runLabel(state.runStatus, state.steps)}
+              </strong>
+            )}
+            {state.runId && (
+              <span data-testid="status-scene-steps">
+                本场已处理 {finishedSteps}/{executedSteps.length}
+              </span>
+            )}
+            <span data-testid="status-script">
+              全剧有稿 {coverage.drafted}/{coverage.total} 场
             </span>
-            <Progress
-              value={progress}
-              className="h-1.5 max-w-48 flex-1"
-              aria-label="总体进度"
-            />
+            <span data-testid="status-playable">
+              {playability.playable
+                ? `文字可通关 · ${playability.reachableEndings} 个结局`
+                : `文字未通关 · ${playability.reason}`}
+            </span>
+            <span data-testid="status-assets">
+              {assets.total === 0
+                ? "素材无需求"
+                : assets.missing.length === 0
+                  ? `素材齐全 ${assets.ready}/${assets.total}`
+                  : `素材缺 ${assets.missing.length} 项（${assets.ready}/${assets.total}）`}
+            </span>
             <span className="text-muted-foreground">
               {formatElapsed(elapsed)}
             </span>
@@ -595,6 +595,11 @@ export function FlowBoardView({
                         >
                           剧本与策划模型：{capabilities.chatError ?? "对话模型已配置"}
                         </p>
+                        {capabilities.chatError && (
+                          <p className="mt-1 text-muted-foreground">
+                            这次不会调用任何模型。打开下面的本地降级后，产出是内置模板填出来的降级样例，需要你逐场确认。
+                          </p>
+                        )}
                         <p
                           className={`mt-1.5 ${capabilities.assetError ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}
                         >
@@ -602,6 +607,11 @@ export function FlowBoardView({
                           {capabilities.assetError ??
                             "图片、语音及立绘抠图能力已就绪"}
                         </p>
+                        {capabilities.assetError && (
+                          <p className="mt-1 text-muted-foreground">
+                            不会生成图片和音频。剧本照常产出，素材会显示为缺项。
+                          </p>
+                        )}
                         {capabilities.referenceImageWarning && (
                           <p
                             role="status"
@@ -648,6 +658,15 @@ export function FlowBoardView({
                         )}
                       </div>
                       <p className="mt-2 text-sm leading-6">{plan.synopsis}</p>
+                      {deviation && deviation.lost.length > 0 && (
+                        <p
+                          role="status"
+                          className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-800 dark:text-amber-300"
+                        >
+                          你的设定有 {deviation.lost.length} 条没有出现在剧本里：
+                          {deviation.lost.join("、")}
+                        </p>
+                      )}
                       <p className="mt-2 text-xs text-muted-foreground">
                         {plan.characters?.length ?? 0} 角色 /{" "}
                         {plan.scenes?.length ?? 0} 场景 /{" "}
@@ -693,18 +712,22 @@ export function FlowBoardView({
                           const queue = isAssetQueueStep(step)
                             ? assetQueue
                             : null;
-                          const done =
-                            queue?.tasks.filter(
-                              (task) =>
-                                task.status === "succeeded" ||
-                                task.status === "failed",
-                            ).length ?? 0;
-                          const queueSummary = queue?.tasks.length
-                            ? `${done}/${queue.tasks.length} 已处理`
+                          const queueCoverage = queue?.tasks.length
+                            ? assetCoverage(queue.tasks, assetInventory)
+                            : null;
+                          const queueSummary = queueCoverage
+                            ? `素材就绪 ${queueCoverage.ready}/${queueCoverage.total}${
+                                queueCoverage.missing.length
+                                  ? ` · 缺 ${queueCoverage.missing.length} 项`
+                                  : ""
+                              }`
                             : null;
                           const status = step.status;
+                          const truth = stepTruth(step);
                           const icon =
-                            status === "succeeded" ? (
+                            truth.level === "needsReview" ? (
+                              <AlertTriangle className="size-4" />
+                            ) : status === "succeeded" ? (
                               <Check className="size-4" />
                             ) : status === "running" ? (
                               <Loader2 className="size-4 animate-spin" />
@@ -732,6 +755,8 @@ export function FlowBoardView({
                                   className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full ${
                                     status === "failed"
                                       ? "bg-destructive/10 text-destructive"
+                                      : truth.level === "needsReview"
+                                        ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
                                       : status === "succeeded"
                                         ? "bg-emerald-500/10 text-emerald-600"
                                         : "bg-primary/10 text-primary"
@@ -746,27 +771,17 @@ export function FlowBoardView({
                                   <span className="mt-1 block truncate text-xs text-muted-foreground">
                                     {queueSummary ?? summarizeStep(step)}
                                   </span>
-                                  {queue?.tasks.length ? (
-                                    <Progress
-                                      value={(done / queue.tasks.length) * 100}
-                                      aria-label={`${id} 步骤进度`}
-                                      className="mt-2 h-1"
-                                    />
-                                  ) : null}
-                                  {isDowngraded(step) && (
-                                    <span className="mt-1 block text-[11px] text-amber-700 dark:text-amber-300">
-                                      使用了降级结果，请检查输出
-                                    </span>
-                                  )}
                                 </span>
                                 <span
                                   className={`mt-1 shrink-0 text-[11px] ${
                                     status === "failed"
                                       ? "text-destructive"
+                                      : truth.level === "needsReview"
+                                        ? "text-amber-700 dark:text-amber-300"
                                       : "text-muted-foreground"
                                   }`}
                                 >
-                                  {STEP_STATUS[status]}
+                                  {truth.label}
                                 </span>
                                 <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                               </button>
@@ -917,7 +932,7 @@ export function FlowBoardView({
       <span className="sr-only" aria-live="polite">
         {configuring
           ? "正在配置 Stage 1 立项与角色定锚"
-          : `当前运行状态：${RUN_STATUS[state.runStatus]}，总体进度 ${progress}%`}
+          : `当前运行状态：${runLabel(state.runStatus, state.steps)}`}
       </span>
     </div>
   );
