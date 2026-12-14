@@ -249,7 +249,38 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
     expect(stepStatus("anchorPlan")).toBe("succeeded");
 
     emit({ type: "runCompleted", runId: "run_1" });
-    expect(screen.getByTestId("flow-run-status")).toHaveTextContent("已完成");
+    expect(screen.getByTestId("flow-run-status")).toHaveTextContent("已跑完");
+  });
+
+  it("never reports a downgraded run as done", async () => {
+    const user = userEvent.setup();
+    render(<FlowBoard projectPath="/tmp/proj" />);
+
+    await vi.waitFor(() =>
+      expect(screen.getByLabelText("production brief")).toBeEnabled(),
+    );
+    await user.type(screen.getByLabelText("production brief"), "本地草稿");
+    await user.click(
+      screen.getByRole("button", { name: /启动 Stage 1：立项与角色定锚/ }),
+    );
+    await vi.waitFor(() => expect(mockedListen).toHaveBeenCalled());
+
+    emit({ type: "runStarted", runId: "run_1" });
+    emit({
+      type: "stepSucceeded",
+      runId: "run_1",
+      stepId: "plan",
+      output: '{"downgrade":"local-template"}',
+    });
+    emit({ type: "runCompleted", runId: "run_1" });
+
+    expect(screen.getByTestId("flow-run-status")).toHaveTextContent(
+      "已跑完 · 含 1 个降级样例",
+    );
+    expect(
+      screen.getByRole("button", { name: "查看故事规划" }),
+    ).toHaveTextContent("降级样例，需确认");
+    expect(screen.queryByText(/总体进度/)).not.toBeInTheDocument();
   });
 
   it("shows live asset queue progress and refreshes it on the asset event", async () => {
@@ -270,7 +301,7 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
       startedAt: 2,
       finishedAt: null,
     });
-    mockedInvoke.mockImplementation((cmd: string) => {
+    mockedInvoke.mockImplementation(async (cmd: string, args) => {
       if (cmd === "pipeline_get_capabilities")
         return Promise.resolve({
           chatError: null,
@@ -309,19 +340,23 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
             },
           ],
         } as unknown);
+      if (cmd === "list_assets")
+        return Promise.resolve(
+          (args as { category?: string } | undefined)?.category === "background"
+            ? [{ name: "bg.png" }]
+            : [],
+        ) as unknown;
       return Promise.resolve(undefined);
     });
 
     render(<FlowBoard projectPath="/tmp/proj" />);
 
-    expect(await screen.findByText("1/2 已处理")).toBeInTheDocument();
+    expect(
+      await screen.findByText("素材就绪 1/2 · 缺 1 项"),
+    ).toBeInTheDocument();
     expect(mockedInvoke).toHaveBeenCalledWith("asset_queue_get", {
       projectPath: "/tmp/proj",
     });
-    expect(screen.getByLabelText("media-production 步骤进度")).toHaveAttribute(
-      "aria-valuenow",
-      "50",
-    );
     await user.click(
       screen.getByRole("button", { name: "查看media-production" }),
     );

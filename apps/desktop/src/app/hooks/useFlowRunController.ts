@@ -5,6 +5,7 @@ import {
   reduceFlowEvent,
 } from "../lib/flow-state";
 import { listAssets } from "../lib/assets-ipc";
+import type { AssetInventory } from "../lib/production-status";
 import {
   assetQueueBindImportedAudio,
   assetQueueDeleteArtifact,
@@ -52,6 +53,7 @@ export function useFlowRunController(projectPath: string) {
   const [importedAudioByDir, setImportedAudioByDir] = useState<
     Record<string, string[]>
   >({});
+  const [assetInventory, setAssetInventory] = useState<AssetInventory>({});
   const [events, setEvents] = useState<PipelineEventRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -94,6 +96,25 @@ export function useFlowRunController(projectPath: string) {
         listAssets(projectPath, "vocal"),
       ]);
       setImportedAudioByDir({
+        bgm: bgm.map((asset) => asset.name),
+        vocal: vocal.map((asset) => asset.name),
+      });
+    } catch {
+      // Asset library availability is supplementary to Flow controls.
+    }
+  }, [projectPath]);
+
+  const refreshAssetInventory = useCallback(async () => {
+    try {
+      const [background, figure, bgm, vocal] = await Promise.all([
+        listAssets(projectPath, "background"),
+        listAssets(projectPath, "figure"),
+        listAssets(projectPath, "bgm"),
+        listAssets(projectPath, "vocal"),
+      ]);
+      setAssetInventory({
+        background: background.map((asset) => asset.name),
+        figure: figure.map((asset) => asset.name),
         bgm: bgm.map((asset) => asset.name),
         vocal: vocal.map((asset) => asset.name),
       });
@@ -149,7 +170,7 @@ export function useFlowRunController(projectPath: string) {
         setEvents((current) => [...current, { event, receivedAt: Date.now() }]);
         if (event.type === "runPersistenceFailed") setError(event.error);
         if (event.type === "stepSucceeded" || event.type === "runCompleted")
-          void refreshPlan();
+          void Promise.all([refreshPlan(), refreshAssetInventory()]);
         if ("stepId" in event && assetQueueStepIdsRef.current.has(event.stepId))
           void refreshAssetQueue();
       });
@@ -162,7 +183,7 @@ export function useFlowRunController(projectPath: string) {
       }
       unlistenRef.current = unlisten;
     },
-    [refreshAssetQueue, refreshPlan],
+    [refreshAssetInventory, refreshAssetQueue, refreshPlan],
   );
 
   const refresh = useCallback(
@@ -188,6 +209,7 @@ export function useFlowRunController(projectPath: string) {
       ]);
       if (request !== loadRequestRef.current) return;
       setPlan(storyPlan);
+      void refreshAssetInventory();
       const latest = runs[0];
       if (!latest) {
         setPrompt("");
@@ -227,7 +249,7 @@ export function useFlowRunController(projectPath: string) {
     } finally {
       if (request === loadRequestRef.current) setLoading(false);
     }
-  }, [projectPath, subscribe]);
+  }, [projectPath, refreshAssetInventory, subscribe]);
 
   useEffect(() => {
     setAssetQueue(null);
@@ -556,6 +578,7 @@ export function useFlowRunController(projectPath: string) {
     plan,
     assetQueue,
     importedAudioByDir,
+    assetInventory,
     events,
     busy,
     loading,
