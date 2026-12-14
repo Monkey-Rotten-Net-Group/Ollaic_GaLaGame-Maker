@@ -44,7 +44,6 @@ import {
   ConnectionPanel,
   LogsPanel,
   normalizeConfig,
-  ProviderConfigPanel,
 } from './AiSettingsDialog';
 import { useProviderProfiles, type ProfileKind } from '../hooks/useProviderProfiles';
 
@@ -67,12 +66,11 @@ export const SEED_COLORS: {
   label: string;
   name: string;
   color: string;
-  desc: string;
 }[] = [
-  { id: 'violet', label: '柔雾鸢尾主题', name: '柔雾鸢尾', color: '#65558f', desc: '雅致淡紫' },
-  { id: 'crimson', label: '绯樱酒红主题', name: '绯樱酒红', color: '#9e2a47', desc: '甜美绯红' },
-  { id: 'teal', label: '晴空青碧主题', name: '晴空青碧', color: '#0f7685', desc: '未来青绿' },
-  { id: 'amber', label: '暮光琥珀主题', name: '暮光琥珀', color: '#b45309', desc: '温暖琥珀' },
+  { id: 'violet', label: '柔雾鸢尾主题', name: '柔雾鸢尾', color: '#65558f' },
+  { id: 'crimson', label: '绯樱酒红主题', name: '绯樱酒红', color: '#9e2a47' },
+  { id: 'teal', label: '晴空青碧主题', name: '晴空青碧', color: '#0f7685' },
+  { id: 'amber', label: '暮光琥珀主题', name: '暮光琥珀', color: '#b45309' },
 ];
 
 interface Props {
@@ -379,7 +377,7 @@ export function AppSettingsDialog({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold tracking-wide transition-all ${
+                  className={`flex items-center gap-1 whitespace-nowrap border-b-2 px-1.5 py-2.5 text-xs font-semibold tracking-wide transition-all sm:gap-2 sm:px-4 ${
                     isActive
                       ? 'border-primary text-primary font-bold bg-primary/5 rounded-t-md'
                       : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-surface-container-high rounded-t-md'
@@ -400,8 +398,7 @@ export function AppSettingsDialog({
           {activeTab === 'appearance' && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-sm font-semibold mb-1">界面显示模式</h3>
-                <p className="text-xs text-muted-foreground mb-2">选择偏好的明亮或暗色风格</p>
+                <h3 className="text-sm font-semibold mb-2">界面显示模式</h3>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -441,8 +438,7 @@ export function AppSettingsDialog({
               </div>
 
               <div className="pt-3 border-t border-border">
-                <h3 className="text-sm font-semibold mb-1">点缀主题色</h3>
-                <p className="text-xs text-muted-foreground mb-3">为整个工作区赋予灵动统一的个性化主色调</p>
+                <h3 className="text-sm font-semibold mb-2">点缀主题色</h3>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4" role="group" aria-label="点缀主题色">
                   {SEED_COLORS.map((dot) => {
                     const isSelected = settings.seedColor === dot.id;
@@ -470,7 +466,6 @@ export function AppSettingsDialog({
                           {isSelected && <Check className="w-3.5 h-3.5 text-primary" />}
                         </div>
                         <span className="text-xs font-semibold text-foreground mt-0.5">{dot.name}</span>
-                        <span className="text-[10px] text-muted-foreground line-clamp-1">{dot.desc}</span>
                       </button>
                     );
                   })}
@@ -499,7 +494,6 @@ export function AppSettingsDialog({
                     <FolderOpen className="w-4 h-4" />
                   </button>
                 </div>
-                <p className="mt-1 text-xs text-muted-foreground">创建新作品项目时默认保存在此文件夹下</p>
               </div>
 
               {mode === 'editor' && (
@@ -524,9 +518,6 @@ export function AppSettingsDialog({
                       <FolderOpen className="w-4 h-4" />
                     </button>
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    默认使用运行时自动检测的路径。高级用户可选择本地修改过的 `WebGAL_Template` 目录覆盖。
-                  </p>
                 </div>
               )}
 
@@ -632,13 +623,6 @@ export function AppSettingsDialog({
               {/* Subtab Panels */}
               {aiSubTab === 'chat' && (
                 <div className="space-y-4 pt-1">
-                  <div className="rounded-lg border border-border bg-secondary/20 p-3">
-                    <div className="text-sm font-semibold">AI 剧本与对话模型配置</div>
-                    <div className="text-xs text-muted-foreground mt-0.5">
-                      用于故事创作、剧情编写、场景拆解及对白润色的主对话大模型。
-                    </div>
-                  </div>
-
                   {catalog && chatConfig ? (
                     <>
                       <fieldset disabled={verifying} className="disabled:opacity-70">
@@ -678,8 +662,7 @@ export function AppSettingsDialog({
               {aiSubTab === 'image' && (
                 <div className="space-y-4 pt-1">
                   {catalog && imageConfig ? (
-                    <ProviderConfigPanel
-                      title="图片与立绘生成配置"
+                    <ConfigFields
                       config={imageConfig}
                       options={catalog.image}
                       onUpdate={updateImage}
@@ -696,8 +679,7 @@ export function AppSettingsDialog({
               {aiSubTab === 'tts' && (
                 <div className="space-y-4 pt-1">
                   {catalog && ttsConfig ? (
-                    <ProviderConfigPanel
-                      title="音频与语音合成 (TTS) 配置"
+                    <ConfigFields
                       config={ttsConfig}
                       options={catalog.tts}
                       onUpdate={updateTts}
@@ -722,26 +704,21 @@ export function AppSettingsDialog({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between p-4 border-t border-border bg-surface-container-lowest">
-          <div className="text-xs text-muted-foreground">
-            {verifiedSaved && <span className="text-green-600 font-medium">✓ 聊天配置测试已通过</span>}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={onClose}
-              className="px-4 py-2 rounded-md bg-secondary hover:bg-secondary/70 transition-colors text-sm"
-            >
-              取消
-            </button>
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="px-4 py-2 rounded-md bg-primary text-primary-foreground hover:opacity-90 transition-all flex items-center gap-2 text-sm disabled:opacity-50"
-            >
-              <Save className="w-3.5 h-3.5" />
-              {saving ? '保存中…' : '保存'}
-            </button>
-          </div>
+        <div className="flex items-center justify-end gap-2 p-4 border-t border-border bg-surface-container-lowest">
+          <button
+            onClick={onClose}
+            className="px-4 py-2 rounded-md bg-secondary hover:bg-secondary/70 transition-colors text-sm"
+          >
+            取消
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="px-4 py-2 rounded-md bg-primary text-primary-foreground hover:opacity-90 transition-all flex items-center gap-2 text-sm disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? '保存中…' : '保存'}
+          </button>
         </div>
       </div>
     </div>

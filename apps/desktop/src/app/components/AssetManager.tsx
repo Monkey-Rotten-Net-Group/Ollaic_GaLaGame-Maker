@@ -9,7 +9,6 @@ import {
   Image,
   Music,
   Users,
-  FolderOpen,
   Grid3x3,
   List,
   Play,
@@ -23,7 +22,6 @@ import {
   Award,
   Eye,
   BookOpen,
-  Boxes,
   GitBranch,
   Workflow,
   CornerDownLeft,
@@ -212,11 +210,6 @@ function normalizeVoiceFilename(value: string): string {
 
 function voiceFilenameStem(filename: string): string {
   return normalizeVoiceFilename(filename).replace(/\.(mp3|ogg|wav|flac|aac)$/i, '');
-}
-
-function countUsages(usages: AssetUsage[], _filename: string): number {
-  // AssetUsage is per-call (one filename), so any returned entry is one usage reference.
-  return usages.length;
 }
 
 function getImportConfig(tab: TabId, musicCategory: MusicCategory) {
@@ -432,29 +425,6 @@ export function AssetManager() {
       cancelled = true;
     };
   }, [projectPath, figureLibraryRefreshToken]);
-
-  // Load usage map for all assets to power "Used in X scenes" badges
-  useEffect(() => {
-    if (!projectPath) {
-      setAssetUsages([]);
-      return;
-    }
-    let cancelled = false;
-    const loadAllUsages = async () => {
-      try {
-        const results = await Promise.all(
-          allAssets.map((a) => findAssetUsages(projectPath, a.name, a.category).catch(() => [])),
-        );
-        if (cancelled) return;
-        const flat = results.flat();
-        setAssetUsages(flat);
-      } catch {
-        if (!cancelled) setAssetUsages([]);
-      }
-    };
-    loadAllUsages();
-    return () => { cancelled = true; };
-  }, [projectPath, allAssets]);
 
   useEffect(() => {
     if (!projectPath) return;
@@ -711,24 +681,7 @@ export function AssetManager() {
     toast.success(`已复制指令：${cmd}`);
   }, []);
 
-  const currentCategoryCount = useMemo(() => {
-    if (activeTab === 'scene') return tabCounts.scene;
-    if (activeTab === 'cg') return tabCounts.cg;
-    if (activeTab === 'music') return allAssets.filter((asset) => asset.category === (musicCategory === 'bgm' ? 'bgm' : 'vocal')).length;
-    if (activeTab === 'character') return characterCount;
-    return 0;
-  }, [activeTab, tabCounts.scene, tabCounts.cg, allAssets, musicCategory, characterCount]);
-
-  const categoryUnitName = useMemo(() => {
-    if (activeTab === 'scene') return '场景背景';
-    if (activeTab === 'cg') return 'CG 图像';
-    if (activeTab === 'music') return '音频文件';
-    if (activeTab === 'character') return '角色立绘';
-    return '素材';
-  }, [activeTab]);
-
   const importConfig = getImportConfig(activeTab, musicCategory);
-  const isDubbingWorkspace = activeTab === 'music' && musicCategory === 'dubbing';
   const showAiAction = activeTab !== 'music';
   const aiActionLabel = activeTab === 'scene'
     ? '新建场景'
@@ -999,10 +952,8 @@ export function AssetManager() {
   }, [playingAudio]);
 
   useEffect(() => {
-    if (!selectedAsset || !projectPath) {
-      setAssetUsages([]);
-      return;
-    }
+    setAssetUsages([]);
+    if (!selectedAsset || !projectPath) return;
     let cancelled = false;
     (async () => {
       try {
@@ -1449,7 +1400,6 @@ export function AssetManager() {
               </div>
             ) : (
               <>
-                {/* Left Column: Master Grid / List (72% ~ 75%) */}
                 <div className="flex-1 min-w-0 overflow-auto p-4 flex flex-col">
 
             {/* Error banner */}
@@ -1494,11 +1444,9 @@ export function AssetManager() {
               </div>
               ) : activeTab === 'scene' ? (
                 sceneLibraryItems.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
-                    <FolderOpen className="w-16 h-16 mb-4 opacity-50" />
-                    <p className="text-lg mb-2">暂无场景</p>
-                    <p className="text-sm">点击右上角「新建场景」开始设定背景图</p>
-                  </div>
+                  <p className="m-auto text-sm text-muted-foreground">
+                    {searchQuery ? '没有匹配的素材' : '暂无场景'}
+                  </p>
                 ) : (
                   <div className={viewMode === 'grid' ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4' : 'space-y-2'}>
                     {sceneLibraryItems.map((item) => {
@@ -1556,7 +1504,9 @@ export function AssetManager() {
                             </div>
                             <div className="min-w-0 flex-1">
                               <h3 className="truncate text-sm font-medium">{title}</h3>
-                              <p className="truncate text-xs text-muted-foreground">{subtitle || (card ? '尚未生成图片' : '')}</p>
+                              {subtitle && subtitle !== title && (
+                                <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+                              )}
                               {card?.prompt && (
                                 <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{card.prompt}</p>
                               )}
@@ -1587,8 +1537,6 @@ export function AssetManager() {
                               <img src={thumbnail} alt={title} className="h-full w-full object-cover" />
                             ) : (
                               <div className="flex h-full flex-col items-center justify-center gap-1.5 p-3 text-center text-muted-foreground bg-surface-container-low/40">
-                                <Sparkles className="size-6 text-primary/50 mb-0.5" />
-                                <span className="text-xs font-semibold text-foreground/80">{card?.title || '待生成背景'}</span>
                                 {card && (
                                   <button
                                     type="button"
@@ -1599,19 +1547,19 @@ export function AssetManager() {
                                       setAiAssetPrompt(card.prompt || '');
                                       setAiGenerateOpen(true);
                                     }}
-                                    className="mt-1 flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[10.5px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+                                    className="flex items-center gap-1 rounded bg-primary/10 px-2 py-1 text-xs font-semibold text-primary transition-colors hover:bg-primary/20"
                                   >
                                     <Plus className="size-3" />
-                                    <span>点击 AI 生成背景</span>
+                                    <span>AI 生成背景</span>
                                   </button>
                                 )}
                               </div>
                             )}
-                            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                               <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); handleRemove(); }}
-                                className="absolute right-2 top-2 p-2 rounded-full bg-destructive/90 text-destructive-foreground hover:bg-destructive transition-colors"
+                                className="pointer-events-auto absolute right-2 top-2 p-2 rounded-full bg-destructive/90 text-destructive-foreground hover:bg-destructive transition-colors"
                                 aria-label={asset && !card ? '删除素材' : '删除场景'}
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1620,7 +1568,9 @@ export function AssetManager() {
                           </div>
                           <div className="border-t border-border p-3">
                             <div className="truncate text-sm font-medium">{title}</div>
-                            <div className="mt-1 truncate text-xs text-muted-foreground">{subtitle}</div>
+                            {subtitle && subtitle !== title && (
+                              <div className="mt-1 truncate text-xs text-muted-foreground">{subtitle}</div>
+                            )}
                             {card?.prompt && (
                               <div className="mt-2 line-clamp-2 text-xs text-muted-foreground">{card.prompt}</div>
                             )}
@@ -1632,11 +1582,9 @@ export function AssetManager() {
                 )
               ) : activeTab === 'cg' ? (
                 cgLibraryItems.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
-                    <FolderOpen className="w-16 h-16 mb-4 opacity-50" />
-                    <p className="text-lg mb-2">暂无 CG</p>
-                    <p className="text-sm">点击右上角「新建 CG」开始设定剧情画</p>
-                  </div>
+                  <p className="m-auto text-sm text-muted-foreground">
+                    {searchQuery ? '没有匹配的素材' : '暂无 CG'}
+                  </p>
                 ) : (
                   <div className={viewMode === 'grid' ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4' : 'space-y-2'}>
                     {cgLibraryItems.map((item) => {
@@ -1679,7 +1627,9 @@ export function AssetManager() {
                             </div>
                             <div className="min-w-0 flex-1">
                               <h3 className="truncate text-sm font-medium">{title}</h3>
-                              <p className="truncate text-xs text-muted-foreground">{subtitle || '尚未生成图片'}</p>
+                              {subtitle && subtitle !== title && (
+                                <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+                              )}
                               {card?.prompt && (
                                 <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{card.prompt}</p>
                               )}
@@ -1710,8 +1660,6 @@ export function AssetManager() {
                               <img src={thumbnail} alt={title} className="h-full w-full object-cover" />
                             ) : (
                               <div className="flex h-full flex-col items-center justify-center gap-1.5 p-3 text-center text-muted-foreground bg-surface-container-low/40">
-                                <Award className="size-6 text-primary/50 mb-0.5" />
-                                <span className="text-xs font-semibold text-foreground/80">{card?.title || '待生成 CG'}</span>
                                 {card && (
                                   <button
                                     type="button"
@@ -1722,19 +1670,19 @@ export function AssetManager() {
                                       setAiAssetPrompt(card.prompt || '');
                                       setAiGenerateOpen(true);
                                     }}
-                                    className="mt-1 flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[10.5px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+                                    className="flex items-center gap-1 rounded bg-primary/10 px-2 py-1 text-xs font-semibold text-primary transition-colors hover:bg-primary/20"
                                   >
                                     <Plus className="size-3" />
-                                    <span>点击 AI 生成 CG</span>
+                                    <span>AI 生成 CG</span>
                                   </button>
                                 )}
                               </div>
                             )}
-                            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                               <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); handleRemove(); }}
-                                className="absolute right-2 top-2 p-2 rounded-full bg-destructive/90 text-destructive-foreground hover:bg-destructive transition-colors"
+                                className="pointer-events-auto absolute right-2 top-2 p-2 rounded-full bg-destructive/90 text-destructive-foreground hover:bg-destructive transition-colors"
                                 aria-label="删除 CG"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1743,7 +1691,9 @@ export function AssetManager() {
                           </div>
                           <div className="border-t border-border p-3">
                             <div className="truncate text-sm font-medium">{title}</div>
-                            <div className="mt-1 truncate text-xs text-muted-foreground">{subtitle}</div>
+                            {subtitle && subtitle !== title && (
+                              <div className="mt-1 truncate text-xs text-muted-foreground">{subtitle}</div>
+                            )}
                             {card?.prompt && (
                               <div className="mt-2 line-clamp-2 text-xs text-muted-foreground">{card.prompt}</div>
                             )}
@@ -1773,11 +1723,9 @@ export function AssetManager() {
                 />
               ) : activeTab === 'music' && musicCategory === 'vocal' ? (
                 voiceLibraryItems.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
-                    <FolderOpen className="w-16 h-16 mb-4 opacity-50" />
-                    <p className="text-lg mb-2">暂无语音文件</p>
-                    <p className="text-sm">对白配音请在“配音清单”中生成或导入；这里仅管理 game/vocal 文件</p>
-                  </div>
+                  <p className="m-auto text-sm text-muted-foreground">
+                    {searchQuery ? '没有匹配的素材' : '暂无语音文件'}
+                  </p>
                 ) : (
                   <div className={viewMode === 'grid' ? 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4' : 'space-y-2'}>
                     {voiceLibraryItems.map((item) => {
@@ -1883,11 +1831,9 @@ export function AssetManager() {
                   </div>
                 )
               ) : filteredAssets.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
-                  <FolderOpen className="w-16 h-16 mb-4 opacity-50" />
-                  <p className="text-lg mb-2">暂无素材</p>
-                  <p className="text-sm">点击右上角“{importConfig?.buttonLabel ?? 'AI 生成'}”开始添加</p>
-                </div>
+                <p className="m-auto text-sm text-muted-foreground">
+                  {searchQuery ? '没有匹配的素材' : '暂无素材'}
+                </p>
               ) : viewMode === 'grid' ? (
                 <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                   {filteredAssets.map((asset) => {
@@ -1977,12 +1923,6 @@ export function AssetManager() {
                               <span>{getAudioDurationLabel(asset.path, audioDurations, audioMetadataErrors)}</span>
                             )}
                           </div>
-                          {!isAudioExt(asset.extension) && (
-                            <div className="mt-1 flex items-center gap-1 text-[11px] text-primary/80">
-                              <Eye className="h-3 w-3" />
-                              <span>Used in {countUsages(assetUsages, asset.name)} scene{countUsages(assetUsages, asset.name) === 1 ? '' : 's'}</span>
-                            </div>
-                          )}
                           {isAudioExt(asset.extension) && !hasAudioDuration && !hasAudioMetadataError && (
                             <audio
                               preload="metadata"
@@ -2061,12 +2001,6 @@ export function AssetManager() {
                               <div className="h-full bg-primary transition-all" style={{ width: `${Math.min(progress * 100, 100)}%` }} />
                             </div>
                           )}
-                          {!isAudioExt(asset.extension) && (
-                            <div className="mt-1 flex items-center gap-1 text-[11px] text-primary/80">
-                              <Eye className="h-3 w-3" />
-                              <span>Used in {countUsages(assetUsages, asset.name)} scene{countUsages(assetUsages, asset.name) === 1 ? '' : 's'}</span>
-                            </div>
-                          )}
                           {isAudioExt(asset.extension) && !hasAudioDuration && !hasAudioMetadataError && (
                             <audio
                               preload="metadata"
@@ -2111,33 +2045,15 @@ export function AssetManager() {
               )}
             </div>
 
-            {/* Right Column: Fixed Inspector Panel (25% ~ 28%) */}
-            <aside className="w-80 lg:w-96 shrink-0 border-l border-border bg-surface-container-lowest flex flex-col min-h-0 select-none">
-              <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-surface-container-low/50 px-3.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/80">
-                  <Eye className="size-3.5 text-primary opacity-80" />
-                  <span>属性检视器</span>
-                </div>
-                {(selectedAsset || selectedSceneCard || selectedCgCard || selectedVoiceCard) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedAsset(null);
-                      setSelectedSceneCard(null);
-                      setSelectedCgCard(null);
-                      setSelectedVoiceCard(null);
-                      setEditingSceneCard(null);
-                    }}
-                    className="rounded p-1 text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors"
-                    aria-label="关闭素材详情"
-                    title="清除选择"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex-1 overflow-auto p-4">
+              <AssetInspector
+                onClose={() => {
+                  setSelectedAsset(null);
+                  setSelectedSceneCard(null);
+                  setSelectedCgCard(null);
+                  setSelectedVoiceCard(null);
+                  setEditingSceneCard(null);
+                }}
+              >
                 {selectedCgCard ? (
                   <SceneCardDetails
                     card={selectedCgCard}
@@ -2179,7 +2095,6 @@ export function AssetManager() {
                 ) : selectedVoiceCard ? (
                   <VoiceCardDetails
                     card={selectedVoiceCard}
-                    projectPath={projectPath}
                     vocalAssetNames={vocalAssetNames}
                     onSave={handleSaveVoiceCard}
                     onGenerate={(card) => {
@@ -2212,12 +2127,9 @@ export function AssetManager() {
                     </div>
 
                     <div>
-                      <h2 className="text-sm font-bold font-display-family truncate text-foreground">
+                      <h2 className="text-sm font-bold font-display-family truncate text-foreground" title={selectedAsset.path}>
                         {aliasForAsset(selectedAsset) || selectedAsset.name}
                       </h2>
-                      <p className="text-[10.5px] font-mono text-muted-foreground truncate">
-                        {selectedAsset.path}
-                      </p>
                     </div>
 
                     {/* Display name alias */}
@@ -2266,11 +2178,7 @@ export function AssetManager() {
                           </button>
                         </div>
                         <div className="space-y-1.5">
-                          {referencesForAsset(selectedAsset).length === 0 ? (
-                            <div className="text-[11px] text-muted-foreground rounded border border-dashed border-border p-2">
-                              暂无参考资料。
-                            </div>
-                          ) : referencesForAsset(selectedAsset).map((filename) => {
+                          {referencesForAsset(selectedAsset).map((filename) => {
                             const sourcePath = referenceFilePath(projectPath, selectedAsset.category, selectedAsset.name, filename);
                             if (!sourcePath) return null;
                             return (
@@ -2302,11 +2210,7 @@ export function AssetManager() {
                         剧本引用 ({displayedAssetUsages.length})
                       </label>
                       <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                        {displayedAssetUsages.length === 0 ? (
-                          <div className="text-[11px] text-muted-foreground rounded border border-dashed border-border p-2">
-                            未在剧本中找到引用。
-                          </div>
-                        ) : displayedAssetUsages.map((usage, index) => (
+                        {displayedAssetUsages.map((usage, index) => (
                           <button
                             key={`${usage.sceneFile}-${usage.lineNumber}-${index}`}
                             type="button"
@@ -2364,50 +2268,8 @@ export function AssetManager() {
                       </div>
                     </div>
                   </div>
-                ) : (
-                  <div className="space-y-4 text-left select-none">
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-border/80 bg-surface-container-low p-3.5">
-                      <div className="flex items-center gap-2 text-xs font-bold text-foreground">
-                        <Boxes className="size-4 text-primary" />
-                        <span>{categoryUnitName}概览</span>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        卡片总数 {currentCategoryCount}
-                      </span>
-                    </div>
-
-                    <div className="rounded-lg border border-dashed border-border/80 p-3 text-[11px] text-muted-foreground space-y-1.5">
-                      <p className="font-semibold text-foreground/80 flex items-center gap-1">
-                        <Eye className="size-3.5 text-primary opacity-80" />
-                        <span>检视提示</span>
-                      </p>
-                      <p className="text-[10.5px] leading-relaxed">
-                        点击左侧任意卡片，可在此检视高清大图、引用位置与生成参数，并直接插入剧本或生成变体。
-                      </p>
-                    </div>
-
-                    {showAiAction && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeTab === 'scene') handleNewSceneCard();
-                          else if (activeTab === 'cg') handleNewCgCard();
-                          else {
-                            setEditingSceneCard(null);
-                            setAiAssetPrompt('');
-                            setAiGenerateOpen(true);
-                          }
-                        }}
-                        className="w-full h-8 rounded-lg border border-primary/30 bg-primary/10 text-primary text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-primary/20 transition-all shadow-2xs"
-                      >
-                        <Plus className="size-3.5" />
-                        <span>{aiActionLabel}</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            </aside>
+                ) : null}
+              </AssetInspector>
               </>
             )}
           </div>
@@ -2497,6 +2359,40 @@ export function AssetManager() {
         onClose={() => setAppSettingsOpen(false)}
       />
     </div>
+  );
+}
+
+function AssetInspector({
+  children,
+  onClose,
+}: {
+  children: React.ReactElement | null;
+  onClose: () => void;
+}) {
+  if (!children) return null;
+
+  return (
+    <aside
+      aria-label="素材详情"
+      className="flex min-h-0 w-80 shrink-0 select-none flex-col border-l border-border bg-surface-container-lowest lg:w-96"
+    >
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-surface-container-low/50 px-3.5">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/80">
+          <Eye className="size-3.5 text-primary opacity-80" />
+          素材详情
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded p-1 text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors"
+          aria-label="关闭素材详情"
+          title="关闭素材详情"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+      <div className="flex-1 overflow-auto p-4">{children}</div>
+    </aside>
   );
 }
 
@@ -2602,14 +2498,7 @@ function AssetAiGenerateDialog({
       setError(isImageGeneration ? '请先在图片 AI 设置中选择至少一个模型。' : '请先在音频 AI 设置中选择至少一个模型。');
       return;
     }
-    if (!promptSource.trim()) {
-      setError(
-        isImageGeneration
-          ? '请先在右侧详情里填写描述。'
-          : '请先在右侧详情里填写台词。',
-      );
-      return;
-    }
+    if (!promptSource.trim()) return;
     setError(null);
     setGenerationProgress(null);
     setGenerating(true);
@@ -2653,15 +2542,9 @@ function AssetAiGenerateDialog({
         </div>
 
         <div className="max-h-[calc(86vh-120px)] overflow-y-auto p-4 space-y-4">
-          <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-            {loadingConfig
-              ? '正在读取 AI 配置...'
-              : config
-                ? `使用配置：${config.provider} / ${effectiveModel || '未填写模型'}`
-                : '未读取到配置'}
-          </div>
-
-          <FieldBlock label="生成模型">
+          {loadingConfig && <p role="status">正在读取 AI 配置…</p>}
+          {!loadingConfig && !config && !error && <p role="alert">未读取到 AI 配置</p>}
+          <FieldBlock label={config?.provider ? `生成模型 · ${config.provider}` : '生成模型'}>
             {configuredModels.length > 1 ? (
               <select
                 value={effectiveModel}
@@ -2683,20 +2566,14 @@ function AssetAiGenerateDialog({
             )}
           </FieldBlock>
 
-          {promptSource.trim() ? (
-            <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-              {isVoiceGeneration
-                ? '将使用右侧详情中的台词、角色和情绪作为生成提示词。'
-                : '将使用右侧详情中的描述、台词和情绪作为生成提示词。'}
-            </div>
-          ) : (
-            <div className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground">
-              {isVoiceGeneration ? '右侧详情还没有可用于生成的台词。' : '右侧详情还没有可用于生成的描述。'}
-            </div>
+          {!promptSource.trim() && !error && (
+            <p className="text-sm text-muted-foreground">
+              {isVoiceGeneration ? '请先在素材详情中填写台词' : '请先在素材详情中填写描述'}
+            </p>
           )}
 
           <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground font-mono-family break-all">
-            game/{targetCategory}/{targetFilename}
+            {targetFilename}
           </div>
 
           {error && (
@@ -2728,7 +2605,7 @@ function AssetAiGenerateDialog({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={loadingConfig || generating}
+            disabled={loadingConfig || generating || !promptSource.trim()}
             className="inline-flex min-w-24 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {generating ? (
@@ -2757,13 +2634,11 @@ function parseConfiguredModels(value: string): string[] {
 
 function VoiceCardDetails({
   card,
-  projectPath,
   vocalAssetNames,
   onSave,
   onGenerate,
 }: {
   card: VoiceAssetCard;
-  projectPath: string;
   vocalAssetNames: Set<string>;
   onSave: (card: VoiceAssetCard) => void;
   onGenerate: (card: VoiceAssetCard) => void;
@@ -2778,7 +2653,6 @@ function VoiceCardDetails({
   const targetStem = draft.targetStem || draft.voiceAsset?.replace(/\.[^.]+$/, '') || draft.id;
   const targetFilename = draft.voiceAsset || `${targetStem}.wav`;
   const editableTargetFilename = draft.voiceAsset ? targetFilename : normalizeVoiceFilename(filenameDraft || targetFilename);
-  const targetPath = projectPath ? `${projectPath}\\game\\vocal\\${editableTargetFilename}` : editableTargetFilename;
   const hasFilenameConflict = !draft.voiceAsset && vocalAssetNames.has(editableTargetFilename);
   const update = (patch: Partial<VoiceAssetCard>) => setDraft((current) => ({ ...current, ...patch }));
 
@@ -2815,9 +2689,6 @@ function VoiceCardDetails({
         <h2 className="text-xl mb-2 font-display-family">
           {editableTargetFilename}
         </h2>
-        <p className="text-xs text-muted-foreground truncate font-mono-family">
-          {targetPath}
-        </p>
       </div>
 
       <div className="space-y-4 mb-6">
@@ -2838,11 +2709,9 @@ function VoiceCardDetails({
             }`}
             aria-label="音频文件名"
           />
-          <p className="mt-1 text-[10px] text-muted-foreground">
-            {draft.voiceAsset
-              ? '已生成/导入的真实文件请在“音频 > 语音文件”中重命名。'
-              : '未生成前可自定义目标文件名；不写扩展名时默认使用 .wav。'}
-          </p>
+          {draft.voiceAsset && (
+            <p className="mt-1 text-xs text-muted-foreground">请在「语音 / 音效」中重命名</p>
+          )}
           {hasFilenameConflict && (
             <p className="mt-1 text-[10px] text-destructive">
               game/vocal 中已存在同名文件，请换一个文件名后再生成。
@@ -2882,6 +2751,7 @@ function VoiceCardDetails({
             台词文本
           </label>
           <textarea
+            aria-label="台词文本"
             value={draft.text}
             onChange={(e) => update({ text: e.target.value })}
             rows={4}
@@ -2960,7 +2830,6 @@ function SceneCardDetails({
   const previewUrl = previewAsset ? getThumbnail(previewAsset) : null;
   const targetStem = draft.targetStem || draft.imageAsset?.replace(/\.[^.]+$/, '') || draft.id;
   const targetFilename = sceneCardTargetFilename(draft);
-  const targetPath = projectPath ? `${projectPath}\\game\\background\\${targetFilename}` : targetFilename;
 
   // 查找当前背景图（无论是否已生成）被哪些剧本行引用。
   useEffect(() => {
@@ -3014,9 +2883,6 @@ function SceneCardDetails({
         <h2 className="text-xl mb-2 font-display-family">
           {targetFilename}
         </h2>
-        <p className="text-xs text-muted-foreground truncate font-mono-family">
-          {targetPath}
-        </p>
       </div>
 
       <div className="space-y-4 mb-6">
@@ -3032,9 +2898,6 @@ function SceneCardDetails({
             placeholder="例：教室 · 白天"
             aria-label="场景显示名称"
           />
-          <p className="mt-1 text-[10px] text-muted-foreground">
-            设置后，剧本编辑器的素材选择弹窗会优先显示这个名称。
-          </p>
         </div>
 
         <div>
@@ -3053,9 +2916,7 @@ function SceneCardDetails({
             </button>
           </div>
           <div className="space-y-2">
-            {references.length === 0 ? (
-              <div className="text-xs text-muted-foreground rounded-md border border-dashed border-border p-3">暂无参考资料。</div>
-            ) : references.map((filename) => {
+            {references.map((filename) => {
               const sourcePath = referenceFilePath(projectPath, 'background', targetFilename, filename);
               if (!sourcePath) return null;
               return (
@@ -3081,22 +2942,21 @@ function SceneCardDetails({
             描述
           </label>
           <textarea
+            aria-label="素材描述"
             value={draft.prompt}
             onChange={(e) => update({ prompt: e.target.value })}
             rows={6}
-            placeholder="描述要生成或重绘的背景：地点、时间、天气、氛围、镜头角度、画面主体。"
+            placeholder="地点、时间、氛围与画面主体"
             className="w-full resize-y rounded-md border border-border bg-input-background px-3 py-2 text-sm leading-6"
           />
         </div>
 
         <div>
           <label className="text-xs uppercase tracking-wide text-muted-foreground block mb-2">
-            剧本引用
+            剧本引用 ({usages.length})
           </label>
           <div className="space-y-2">
-            {usages.length === 0 ? (
-              <div className="text-xs text-muted-foreground rounded-md border border-dashed border-border p-3">未在剧本中找到引用。</div>
-            ) : usages.map((usage, index) => (
+            {usages.map((usage, index) => (
               <button
                 key={`${usage.sceneFile}-${usage.lineNumber}-${index}`}
                 type="button"

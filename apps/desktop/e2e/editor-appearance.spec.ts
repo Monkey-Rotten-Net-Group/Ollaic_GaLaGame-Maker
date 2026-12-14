@@ -147,9 +147,14 @@ test('editor toolbar labels stay on one line at desktop widths', async ({ page }
 
 test('assistant replies keep readable contrast across accent themes', async ({ page }) => {
   await openFlowBoard(page, { width: 1440, height: 900 }, 'draft');
-  await expect(page.getByLabel('AI 创作输入')).toBeVisible();
-  const reply = page.locator('[data-message-role="assistant"]').first();
+  const input = page.getByLabel('AI 创作输入');
+  await expect(input).toBeEnabled();
+  const reply = page.locator('[data-message-role="assistant"]');
+  await expect(reply).toHaveCount(0);
+  await input.fill('/help');
+  await input.press('Enter');
   await expect(reply).toBeVisible();
+  await expect(reply).toContainText('/workflow');
   for (const appearance of ['light', 'dark']) {
     await page.evaluate((appearance) => {
       document.documentElement.classList.toggle('dark', appearance === 'dark');

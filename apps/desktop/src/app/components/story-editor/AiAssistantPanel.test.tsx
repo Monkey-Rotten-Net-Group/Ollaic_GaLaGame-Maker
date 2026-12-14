@@ -134,7 +134,7 @@ describe('AiAssistantPanel scope selector and prompt submission', () => {
     const scopeButton = screen.getByLabelText('切换上下文关联范围');
     expect(scopeButton).toHaveTextContent('场景 (start)');
     expect(scopeButton).not.toHaveTextContent('全文');
-    expect(screen.getByText('场景级')).toBeInTheDocument();
+    expect(scopeButton).toHaveAccessibleDescription('场景 (start)');
 
     await user.type(screen.getByLabelText('AI 创作输入'), '1{Enter}');
     expect(onSend).toHaveBeenCalledWith('1');
@@ -164,7 +164,7 @@ describe('AiAssistantPanel scope selector and prompt submission', () => {
     await user.click(screen.getByRole('menuitem', { name: /全剧范围/ }));
 
     expect(screen.getByLabelText('切换上下文关联范围')).toHaveTextContent('全剧范围');
-    expect(screen.getByText('全剧级')).toBeInTheDocument();
+    expect(screen.getByLabelText('切换上下文关联范围')).toHaveAccessibleDescription('全剧范围');
   });
 
   it('shows node focus when selected and falls back to scene scope when selection is cleared', () => {
@@ -193,7 +193,8 @@ describe('AiAssistantPanel scope selector and prompt submission', () => {
     );
 
     expect(screen.getByLabelText('切换上下文关联范围')).toHaveTextContent('Line 01 [林夏 对白]');
-    expect(screen.getByText('行级聚焦')).toBeInTheDocument();
+    const scopeButton = screen.getByLabelText('切换上下文关联范围');
+    expect(scopeButton).toHaveAccessibleDescription('Line 01 [林夏 对白]');
 
     rerender(
       <AiAssistantPanel
@@ -209,7 +210,7 @@ describe('AiAssistantPanel scope selector and prompt submission', () => {
     );
 
     expect(screen.getByLabelText('切换上下文关联范围')).toHaveTextContent('场景 (start)');
-    expect(screen.getByText('场景级')).toBeInTheDocument();
+    expect(scopeButton).toHaveAccessibleDescription('场景 (start)');
   });
 });
 

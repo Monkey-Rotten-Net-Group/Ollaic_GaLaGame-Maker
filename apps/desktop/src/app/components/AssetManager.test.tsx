@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetManager } from './AssetManager';
-import { listAssets, listAllAssets, type AssetInfo } from '../lib/assets-ipc';
+import { findAssetUsages, listAssets, listAllAssets, type AssetInfo } from '../lib/assets-ipc';
 import { loadAssetMetadata } from '../lib/asset-metadata';
 import { getAiTtsConfig } from '../lib/ai-ipc';
 import { getScenePath, loadScene, openProject } from '../lib/webgal-ipc';
@@ -74,6 +74,7 @@ function renderManager() {
 describe('AssetManager inspector AI generation entry', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(findAssetUsages).mockResolvedValue([]);
     localStorage.setItem('project-path-demo', projectPath);
     vi.mocked(loadAssetMetadata).mockResolvedValue({
       aliases: {},
@@ -124,13 +125,44 @@ describe('AssetManager inspector AI generation entry', () => {
 
     renderManager();
 
-    await user.click((await screen.findAllByText('classroom.png'))[0]);
+    await user.click(await screen.findByText('classroom.png'));
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'AI 生成' })).toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: '素材描述' })).toBeInTheDocument();
     });
   });
+
+  it('shows references only for the selected asset and frees the inspector on close', async () => {
+    const user = userEvent.setup();
+    vi.mocked(listAssets).mockResolvedValue([backgroundAsset]);
+    vi.mocked(listAllAssets).mockResolvedValue([backgroundAsset, bgmAsset]);
+    vi.mocked(findAssetUsages).mockImplementation(async (_path, name) => [
+      {
+        sceneFile: name === backgroundAsset.name ? 'classroom.txt' : 'concert.txt',
+        lineNumber: 2,
+        lineContent: name,
+        command: name === backgroundAsset.name ? 'changeBg' : 'bgm',
+      },
+    ]);
+
+    renderManager();
+    const card = await screen.findByText(backgroundAsset.name);
+    const inspector = () => screen.queryByRole('complementary', { name: '素材详情' });
+    expect(inspector()).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建场景' })).toBeVisible();
+    expect(findAssetUsages).not.toHaveBeenCalled();
+
+    await user.click(card);
+    expect(await screen.findByText('classroom.txt 第 2 行')).toBeVisible();
+    expect(inspector()).toBeVisible();
+    expect(screen.queryByText(/concert\.txt/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '关闭素材详情' }));
+    expect(inspector()).not.toBeInTheDocument();
+    expect(card).toBeVisible();
+  });
+
   it('keeps category badges independent of the active files and search query', async () => {
     const user = userEvent.setup();
     const cgAsset = { ...backgroundAsset, name: 'ending_cg.png' };

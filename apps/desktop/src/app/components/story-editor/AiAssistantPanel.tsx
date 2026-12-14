@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp, Brain, Loader2, MessageSquarePlus, MoreHorizontal, Pencil, Square, Trash2, Wand2,
   Bot, Check, ChevronDown, Pin, Sliders, Sparkles, Workflow, X,
@@ -7,7 +7,7 @@ import type { SceneHeader } from '../../lib/webgal-ipc';
 import type { WebGalNode } from '../../lib/webgal-types';
 import { resolveEffectiveEditScope, type AiEditScope } from '../../lib/story-agent';
 import { useChatModelSelection } from '../../hooks/useChatModelSelection';
-import { useAiAgent } from '../../hooks/useAiAgent';
+import { INITIAL_AI_MESSAGE, type useAiAgent } from '../../hooks/useAiAgent';
 import { getConfiguredModels } from '../../lib/ai-models';
 import { AiMessageBubble } from '../AiMessageBubble';
 import { ChangeSetCard } from '../AiPendingCard';
@@ -54,14 +54,14 @@ const SLASH_COMMANDS: SlashCommand[] = [
   {
     name: '/workflow',
     label: '/workflow <故事企划>',
-    description: '启动 Stage 1 立项企划与角色视觉定锚',
+    description: '生成故事企划与角色设定',
     insert: '/workflow ',
     triggerPlanMode: true,
   },
   {
     name: '/scene',
     label: '/scene <场景ID>',
-    description: '启动 Stage 2 生产指定场景的脚本与素材',
+    description: '生成指定场景的脚本与素材',
     insert: '/scene ',
   },
   {
@@ -169,9 +169,6 @@ export const AiInputBox = memo(function AiInputBox({
             aria-label="快捷指令菜单"
             className="absolute bottom-full left-0 mb-1.5 w-72 rounded-lg border border-border bg-surface-container-lowest p-1 shadow-md z-30"
           >
-            <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground border-b border-border/50">
-              快捷指令（Enter 或点击插入）
-            </div>
             {matchingCommands.map((cmd, idx) => (
               <button
                 key={cmd.name}
@@ -230,10 +227,10 @@ export const AiInputBox = memo(function AiInputBox({
             busy
               ? '生成中...'
               : pending
-                ? '请先同意或拒绝当前 AI 修改...'
+                ? '请先同意或拒绝修改'
                 : isPlanMode
-                  ? '[规划模式] 输入全剧企划、修改设定，或安排分场制作...'
-                  : '输入你的创作想法...（输入 / 可用工作流指令）'
+                  ? '输入故事企划…'
+                  : '输入创作要求…'
           }
           aria-label="AI 创作输入"
         />
@@ -249,7 +246,7 @@ export const AiInputBox = memo(function AiInputBox({
                   ? 'border-primary/40 bg-primary/15 text-primary shadow-xs'
                   : 'border-border bg-surface-container-low text-muted-foreground hover:bg-secondary-container/60 hover:text-foreground'
               }`}
-              title="规划模式：触发 Stage 1 企划定锚或全剧规划 (/workflow)"
+              title="规划模式（/workflow）"
               aria-pressed={isPlanMode}
             >
               <Sparkles className="h-3 w-3 shrink-0" />
@@ -366,6 +363,8 @@ export function AiAssistantPanel({
     }
   };
 
+  const scopeLabelId = useId();
+  const conversation = aiAgent.messages.filter((message) => message.id !== INITIAL_AI_MESSAGE.id);
   const nodeIndexLabel =
     selectedNodeIndex !== undefined && selectedNodeIndex >= 0
       ? String(selectedNodeIndex + 1).padStart(2, '0')
@@ -385,7 +384,7 @@ export function AiAssistantPanel({
               type="button"
               disabled={aiAgent.busy || aiAgent.committing}
               className="flex min-w-0 max-w-[170px] sm:max-w-[200px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-foreground hover:bg-surface-container transition-colors disabled:opacity-50"
-              title={`当前会话: ${activeSession?.title || '新对话'} (点击切换历史)`}
+              title={activeSession?.title || '新对话'}
               aria-label="切换 Agent 会话"
             >
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -519,81 +518,69 @@ export function AiAssistantPanel({
         </div>
       </div>
 
-      {/* Persistent Context Tag (升级为行级响应式交互芯片) */}
       {currentSceneName && (
-        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/50 bg-surface-container-lowest px-3 text-[11px] text-muted-foreground select-none">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="text-[10px] opacity-70 shrink-0">关联:</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="flex min-w-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary/20 transition-all cursor-pointer shadow-2xs"
-                  title="点击切换 AI 上下文关联范围"
-                  aria-label="切换上下文关联范围"
+        <div className="flex h-7 shrink-0 items-center border-b border-border/50 bg-surface-container-lowest px-3">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary/20 transition-all cursor-pointer shadow-2xs"
+                aria-describedby={scopeLabelId}
+                aria-label="切换上下文关联范围"
+              >
+                <Pin className="size-2.5 text-primary shrink-0" />
+                <span id={scopeLabelId} className="truncate font-mono font-semibold">
+                  {effectiveScope === 'node' && selectedNode
+                    ? `Line ${nodeIndexLabel} [${nodeTypeLabel}]`
+                    : effectiveScope === 'full'
+                      ? '全剧范围'
+                      : `场景 (${sceneLabel})`}
+                </span>
+                <ChevronDown className="size-2.5 opacity-70 shrink-0" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56 text-xs">
+              <DropdownMenuLabel className="text-[10.5px] text-muted-foreground">AI 关联范围</DropdownMenuLabel>
+              {selectedNode && (
+                <DropdownMenuItem
+                  onSelect={() => setScope('node')}
+                  className="flex items-center justify-between cursor-pointer text-xs"
                 >
-                  <Pin className="size-2.5 text-primary shrink-0" />
-                  <span className="truncate font-mono font-semibold">
-                    {effectiveScope === 'node' && selectedNode
-                      ? `Line ${nodeIndexLabel} [${nodeTypeLabel}]`
-                      : effectiveScope === 'full'
-                        ? '全剧范围'
-                        : `场景 (${sceneLabel})`}
-                  </span>
-                  <ChevronDown className="size-2.5 opacity-70 shrink-0" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-56 text-xs">
-                <DropdownMenuLabel className="text-[10.5px] text-muted-foreground">AI 关联范围</DropdownMenuLabel>
-                {selectedNode && (
+                  <span className="font-mono">当前选中项 (Line {nodeIndexLabel} · {nodeTypeLabel})</span>
+                  {effectiveScope === 'node' && <Check className="size-3.5 text-primary" />}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                onSelect={() => setScope('scene')}
+                className="flex items-center justify-between cursor-pointer text-xs"
+              >
+                <span>仅当前场景 ({sceneLabel})</span>
+                {effectiveScope === 'scene' && <Check className="size-3.5 text-primary" />}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => setScope('full')}
+                className="flex items-center justify-between cursor-pointer text-xs"
+              >
+                <span>全剧范围</span>
+                {effectiveScope === 'full' && <Check className="size-3.5 text-primary" />}
+              </DropdownMenuItem>
+              {selectedNode && (
+                <>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    onSelect={() => setScope('node')}
-                    className="flex items-center justify-between cursor-pointer text-xs"
+                    onSelect={() => {
+                      if (effectiveScope === 'node') setScope('scene');
+                      onClearContext?.();
+                    }}
+                    className="text-muted-foreground cursor-pointer text-xs"
                   >
-                    <span className="font-mono">当前选中项 (Line {nodeIndexLabel} · {nodeTypeLabel})</span>
-                    {effectiveScope === 'node' && <Check className="size-3.5 text-primary" />}
+                    <X className="size-3 mr-1" />
+                    <span>清除选中行</span>
                   </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  onSelect={() => setScope('scene')}
-                  className="flex items-center justify-between cursor-pointer text-xs"
-                >
-                  <span>仅当前场景 ({sceneLabel})</span>
-                  {effectiveScope === 'scene' && <Check className="size-3.5 text-primary" />}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => setScope('full')}
-                  className="flex items-center justify-between cursor-pointer text-xs"
-                >
-                  <span>全剧范围 (全部场景)</span>
-                  {effectiveScope === 'full' && <Check className="size-3.5 text-primary" />}
-                </DropdownMenuItem>
-                {selectedNode && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        if (effectiveScope === 'node') setScope('scene');
-                        onClearContext?.();
-                      }}
-                      className="text-muted-foreground cursor-pointer text-xs"
-                    >
-                      <X className="size-3 mr-1" />
-                      <span>清除选中行</span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          <span className="shrink-0 text-[10px] text-muted-foreground/60 font-mono">
-            {effectiveScope === 'node' && selectedNode
-              ? '行级聚焦'
-              : effectiveScope === 'full'
-                ? '全剧级'
-                : '场景级'}
-          </span>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       )}
 
@@ -602,13 +589,7 @@ export function AiAssistantPanel({
           className="space-y-3"
           ref={(element) => { element?.toggleAttribute('inert', disabled || aiAgent.busy || aiAgent.committing || !!aiAgent.pendingChangeSet); }}
         >
-          {aiAgent.messages.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              <span>还没有对话。</span>
-              {selectedNode ? '直接提问，会带上当前选中的这一句。' : '选中一句台词再提问，或直接描述要改什么。'}
-            </p>
-          )}
-          {aiAgent.messages.map((message) => (
+          {conversation.map((message) => (
             <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <AiMessageBubble
                 role={message.role}

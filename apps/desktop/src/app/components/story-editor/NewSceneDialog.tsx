@@ -3,7 +3,6 @@ import { AlertCircle, FolderOpen, Loader2, Plus } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -64,18 +63,18 @@ export function NewSceneDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !creating && onOpenChange(next)}>
-      <DialogContent className="max-w-md overflow-hidden border-border bg-surface-container-lowest p-0 shadow-2xl">
+      <DialogContent
+        aria-describedby={undefined}
+        className="max-w-md overflow-hidden border-border bg-surface-container-lowest p-0 shadow-2xl"
+      >
         <DialogHeader className="border-b border-border bg-surface-container px-5 py-4 text-left">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded border border-secondary/30 bg-secondary/10 text-primary">
               <FolderOpen className="h-4 w-4" />
             </div>
-            <div className="min-w-0">
-              <DialogTitle className="font-display-family text-base text-on-surface">新建场景</DialogTitle>
-              <DialogDescription className="mt-1 text-xs text-muted-foreground">
-                在 game/scene 下创建新的 WebGAL 场景脚本。
-              </DialogDescription>
-            </div>
+            <DialogTitle className="font-display-family text-base text-on-surface">
+              新建场景
+            </DialogTitle>
           </div>
         </DialogHeader>
         <div className="space-y-4 px-5 py-5">
@@ -107,12 +106,6 @@ export function NewSceneDialog({
               )}
             </div>
           </label>
-          <div className="rounded border border-outline-variant/30 bg-surface-container px-3 py-2">
-            <div className="font-mono-family text-[10px] uppercase tracking-widest text-muted-foreground">预览</div>
-            <div className="mt-1 truncate text-xs text-on-surface-variant">
-              game/scene/{sceneName || 'chapter_02.txt'}
-            </div>
-          </div>
           {error && (
             <div className="flex items-start gap-2 rounded border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

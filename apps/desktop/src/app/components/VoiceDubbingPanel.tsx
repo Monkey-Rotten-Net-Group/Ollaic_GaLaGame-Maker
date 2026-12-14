@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import {
   Music, Trash2, Wand2, Upload, Loader2,
-  CheckSquare, Square, FolderOpen, ChevronDown, ChevronRight,
+  CheckSquare, Square, ChevronDown, ChevronRight,
 } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { VoiceAssetCard, AssetUsage } from '../lib/assets-ipc';
@@ -460,9 +460,8 @@ export function VoiceDubbingPanel({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {voiceCards.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
-            <FolderOpen className="h-12 w-12 opacity-50" />
             <p className="text-sm">暂无配音条目</p>
-            <p className="text-xs">在故事编织室保存场景后，对话行会自动生成配音槽位</p>
+            <p className="text-xs">保存含对白的场景后生成配音条目</p>
           </div>
         ) : filteredCards.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
@@ -661,12 +660,6 @@ export function VoiceDubbingPanel({
                       <option value="mp3">MP3</option>
                       <option value="wav">WAV</option>
                     </select>
-                    <p className="mt-1 text-[10px] text-muted-foreground">
-                      实际可用格式取决于当前 TTS 供应商；MP3 最稳定。
-                    </p>
-                  </div>
-                  <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-                    生成时会逐条写入 game/vocal，并在列表中显示每条台词的生成状态。
                   </div>
                 </>
               )}

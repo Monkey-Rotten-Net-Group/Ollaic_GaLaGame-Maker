@@ -601,7 +601,6 @@ export function ProjectHome() {
             <Sparkles size={14} />
           </span>
           <span className="ph-brand-island__name">Ollaic</span>
-          <span className="ph-brand-island__tag">GalGame Studio</span>
         </button>
 
         {/* Center Filter Tabs + Search Pill */}
@@ -748,24 +747,6 @@ export function ProjectHome() {
                 {featuredProject.description && (
                   <p className="ph-hero-desc">{featuredProject.description}</p>
                 )}
-                <div className="ph-hero-meta-chips">
-                  <span className="ph-meta-chip">
-                    <BookOpen size={11} />
-                    {featuredProject.sceneCount} 个场景
-                  </span>
-                  {featuredProject.path && (
-                    <span className="ph-meta-chip" title={featuredProject.path}>
-                      <MapPin size={11} />
-                      {featuredProject.path}
-                    </span>
-                  )}
-                  {featuredProject.lastModified && (
-                    <span className="ph-meta-chip">
-                      <Clock size={11} />
-                      {featuredProject.lastModified}
-                    </span>
-                  )}
-                </div>
                 {lastPositionSummary && (
                   <p className="ph-last-position">
                     <span className="ph-last-position__label">上次写到</span>
@@ -1168,7 +1149,6 @@ export function ProjectHome() {
                     id="ph-new-desc"
                     rows={3}
                     className="ph-dialog-textarea"
-                    placeholder="写下这部作品的故事梗概或备忘..."
                     value={newDesc}
                     onChange={(e) => setNewDesc(e.target.value)}
                   />
@@ -1249,11 +1229,6 @@ export function ProjectHome() {
             <h2 style={{ margin: '0 0 6px', fontFamily: 'var(--ph-font-display)', fontSize: 19 }}>
               编辑项目信息
             </h2>
-            <p
-              style={{ margin: '0 0 16px', fontSize: 12.5, color: 'var(--ph-on-surface-variant)' }}
-            >
-              修改作品名称、简介或自定义卡片背景封面。
-            </p>
             <form onSubmit={handleEditSubmit}>
               <div className="ph-dialog-field">
                 <label htmlFor="ph-edit-name" className="ph-dialog-label">

@@ -1,4 +1,3 @@
-import { Activity } from 'lucide-react';
 import type { PipelineEvent, PipelineEventRecord, StepDef } from '../lib/pipeline-types';
 import { cn } from './ui/utils';
 
@@ -78,14 +77,6 @@ export function PipelineEventLedger({ events, steps = [] }: PipelineEventLedgerP
 
   return (
     <section aria-label="生产事件账本" className="flex h-full min-h-0 flex-col bg-surface-container-lowest">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-surface-container-low px-3">
-        <Activity className="size-3.5 text-primary" aria-hidden="true" />
-        <h2 className="text-xs font-semibold">生产事件</h2>
-        <span className="ml-auto font-mono-family text-[10px] text-muted-foreground">
-          {events.length} 条
-        </span>
-      </header>
-
       {ordered.length ? (
         <ol
           aria-label="生产事件"
@@ -126,7 +117,7 @@ export function PipelineEventLedger({ events, steps = [] }: PipelineEventLedgerP
         </ol>
       ) : (
         <div role="status" aria-live="polite" className="flex min-h-20 flex-1 items-center justify-center px-4 text-xs text-muted-foreground">
-          流程开始后，事件会记录在这里
+          暂无运行记录
         </div>
       )}
     </section>

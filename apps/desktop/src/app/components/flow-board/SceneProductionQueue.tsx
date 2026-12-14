@@ -1,12 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  Film,
-  Filter,
-  Layers,
-  ListOrdered,
-  Sparkles,
-} from "lucide-react";
+import { CheckCircle2 } from 'lucide-react';
 import type {
   SceneApprovalStatus,
   ScenePlan,
@@ -108,13 +101,7 @@ export function SceneProductionQueue({
         aria-label="分场制作队列"
         className="rounded-xl border border-dashed border-border p-8 text-center"
       >
-        <Film className="mx-auto size-8 text-muted-foreground/60" />
-        <h3 className="mt-3 text-sm font-semibold text-foreground">
-          分场队列尚未展开
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          完成 Stage 1「立项企划」后，系统将自动根据章节大纲展开分场队列。
-        </p>
+        <h3 className="text-sm font-semibold text-foreground">暂无分场计划</h3>
       </section>
     );
   }
@@ -123,19 +110,7 @@ export function SceneProductionQueue({
     <section aria-label="Stage 2 分场制作队列" className="space-y-4">
       {/* Stage 2 Section Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-container-low p-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-              2
-            </span>
-            <h3 className="text-base font-semibold text-foreground">
-              Stage 2 · 分场制作队列 (Scene Production Queue)
-            </h3>
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            单场独立生成、快速迭代与通过锁定。每个场景完成后可直接进行带变量模拟的即时试玩。
-          </p>
-        </div>
+        <h3 className="text-base font-semibold text-foreground">Stage 2 · 分场制作队列</h3>
 
         {/* Progress Counters */}
         <div className="flex flex-wrap items-center gap-2 text-xs">

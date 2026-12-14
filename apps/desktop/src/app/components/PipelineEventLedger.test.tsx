@@ -17,8 +17,8 @@ describe('PipelineEventLedger', () => {
     render(<PipelineEventLedger events={[]} />);
 
     expect(screen.getByRole('region', { name: '生产事件账本' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('流程开始后，事件会记录在这里');
-    expect(screen.getByText('0 条')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('暂无运行记录');
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 
   it('sorts events chronologically and renders localized run and step activity', () => {
@@ -54,7 +54,6 @@ describe('PipelineEventLedger', () => {
       expect.stringContaining('生产流程已完成'),
     ]);
     expect(entries[0]).toHaveTextContent(/08:05:01/);
-    expect(screen.getByText('10 条')).toBeInTheDocument();
   });
 
   it('learns an unknown step type from its start event', () => {

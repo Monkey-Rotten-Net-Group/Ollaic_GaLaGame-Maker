@@ -76,7 +76,7 @@ function formatElapsed(milliseconds: number) {
 }
 
 function summarizeStep(step: FlowStepView) {
-  if (!step.output) return stepDescription(step.id);
+  if (!step.output) return null;
   try {
     const output = JSON.parse(step.output) as Record<string, unknown>;
     if (typeof output.synopsis === "string") return output.synopsis;
@@ -351,21 +351,17 @@ export function FlowBoardView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold">
-              {configuring
-                ? "Stage 1 · 立项企划与角色定锚"
-                : isSceneScope
-                  ? `Stage 2 · 单场制作 (${activeSceneId})`
-                  : "Stage 1 · 立项企划与角色定锚"}
+              {!configuring && isSceneScope
+                ? `Stage 2 · 单场制作 (${activeSceneId})`
+                : 'Stage 1 · 立项企划与角色定锚'}
             </h1>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {configuring
-                ? "输入一句话创意或融合已有素材，先完成故事大纲、角色设定与基础锚定立绘，再逐场制作与审阅。"
-                : activeStep
-                  ? `${activeStep.status === "pending" ? "下一步" : "当前步骤"}：${stepTitle(activeStep.id)}`
-                  : "立项定锚已完成，请在下方 Stage 2 队列中逐场生成、试玩与锁定。"}
-            </p>
+            {!configuring && activeStep && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {activeStep.status === 'pending' ? '下一步' : '当前步骤'}：{stepTitle(activeStep.id)}
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="工作流操作" className="flex flex-wrap items-center gap-2">
             {onClose && (
               <Button
                 variant="ghost"
@@ -549,40 +545,26 @@ export function FlowBoardView({
                       htmlFor="production-brief"
                       className="mb-2 block text-sm font-semibold"
                     >
-                      故事企划与创作提示词
+                      故事企划
                     </label>
                     <Textarea
                       id="production-brief"
                       aria-label="production brief"
-                      placeholder="输入一句话核心创意、世界观背景、人物关系或分支走向…"
+                      placeholder="故事背景、人物关系或分支走向…"
                       value={prompt}
                       onChange={(event) => setPrompt(event.target.value)}
                       disabled={blocked || busy || loading}
                       className="min-h-24 resize-y rounded-lg bg-surface-container-lowest text-sm"
                     />
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      系统会自动复用项目中已导入的立绘、参考图与背景素材，仅补齐缺失设定与角色默认立绘锚点。
-                    </p>
                   </section>
 
                   <section
                     aria-label="Stage 1 流程预览"
                     className="overflow-hidden rounded-xl border border-border"
                   >
-                    <header className="flex items-center gap-3 bg-surface-container-low px-4 py-3">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                        1
-                      </span>
-                      <div>
-                        <h2 className="text-sm font-semibold">
-                          Stage 1 · 全局设定与角色视觉定锚
-                        </h2>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          先锁死世界观、分支变量、角色设定与基础立绘，确认后再进入
-                          Stage 2 逐场制作
-                        </p>
-                      </div>
-                    </header>
+                    <h2 className="bg-surface-container-low px-4 py-3 text-sm font-semibold">
+                      立项流程
+                    </h2>
                     <ol className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                       {STAGE1_PREVIEW_STEPS.map((id, idx) => (
                         <li
@@ -592,14 +574,12 @@ export function FlowBoardView({
                           <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
                             {idx + 1}
                           </span>
-                          <div className="min-w-0 flex-1">
-                            <span className="block text-xs font-semibold text-foreground">
-                              {stepTitle(id)}
-                            </span>
-                            <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
-                              {stepDescription(id)}
-                            </span>
-                          </div>
+                          <span
+                            className="flex-1 text-xs font-semibold leading-5 text-foreground"
+                            title={stepDescription(id)}
+                          >
+                            {stepTitle(id)}
+                          </span>
                         </li>
                       ))}
                     </ol>
@@ -641,8 +621,7 @@ export function FlowBoardView({
                         <p
                           className={`mt-2 ${capabilities.chatError ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}
                         >
-                          剧本与策划模型：
-                          {capabilities.chatError ?? "对话模型已配置"}
+                          对话模型：{capabilities.chatError ?? '已配置'}
                         </p>
                         {capabilities.chatError && (
                           <p className="mt-1 text-muted-foreground">
@@ -652,9 +631,7 @@ export function FlowBoardView({
                         <p
                           className={`mt-1.5 ${capabilities.assetError ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}
                         >
-                          视觉与音频能力：
-                          {capabilities.assetError ??
-                            "图片、语音及立绘抠图能力已就绪"}
+                          图片、语音与抠图：{capabilities.assetError ?? '已就绪'}
                         </p>
                         {capabilities.assetError && (
                           <p className="mt-1 text-muted-foreground">
@@ -678,8 +655,7 @@ export function FlowBoardView({
                           onCheckedChange={setAllowLocalFallback}
                           aria-label="允许本地内容降级"
                         />
-                        允许本地降级（无外部 API
-                        时使用内置确定性剧本与情绪音库）
+                        接口不可用时允许使用内置剧本和音库
                       </label>
                     </div>
                   </section>
@@ -748,15 +724,12 @@ export function FlowBoardView({
                       aria-label="当前执行步骤"
                       className="overflow-hidden rounded-xl border border-border"
                     >
-                      <header className="flex items-center justify-between bg-surface-container-low px-4 py-3">
+                      <header className="bg-surface-container-low px-4 py-3">
                         <h3 className="text-sm font-semibold">
                           {isSceneScope
                             ? `当前单场制作流水线 (${activeSceneId})`
                             : "Stage 1 · 立项定锚执行步骤"}
                         </h3>
-                        <span className="text-xs text-muted-foreground">
-                          点击步骤可在右侧检查或微调输出
-                        </span>
                       </header>
                       <ol className="divide-y divide-border">
                         {state.steps.map((step) => {

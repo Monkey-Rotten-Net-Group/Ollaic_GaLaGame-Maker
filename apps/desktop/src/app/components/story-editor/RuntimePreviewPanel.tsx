@@ -43,9 +43,9 @@ interface PresetSize {
 }
 
 const PRESET_SIZES: PresetSize[] = [
-  { id: '480p', label: '480P', width: 480, height: Math.round(480 * 9 / 16) + 68, description: '480 × 270 · 紧凑小窗，最少遮挡' },
-  { id: '640p', label: '640P', width: 640, height: Math.round(640 * 9 / 16) + 68, description: '640 × 360 · 标准推荐，视线平衡' },
-  { id: '854p', label: '854P', width: 854, height: Math.round(854 * 9 / 16) + 68, description: '854 × 480 · 大屏精修，细节立现' },
+  { id: '480p', label: '480P', width: 480, height: Math.round(480 * 9 / 16) + 68, description: '480 × 270' },
+  { id: '640p', label: '640P', width: 640, height: Math.round(640 * 9 / 16) + 68, description: '640 × 360' },
+  { id: '854p', label: '854P', width: 854, height: Math.round(854 * 9 / 16) + 68, description: '854 × 480' },
 ];
 
 interface FloatGeometry {
@@ -399,10 +399,6 @@ export function RuntimePreviewPanel({ preview, layout, dockLayout = 'split', hei
                 </div>
               )}
             </div>
-
-            <p className="shrink-0 border-t border-border bg-surface-container-lowest px-3 py-1.5 text-[10px] text-muted-foreground">
-              {preview.ready ? '编辑后自动同步草稿 · 预览不会保存文件' : '等待引擎连接后自动同步'}
-            </p>
 
             {/* 浮窗右下角 16:9 等比拉伸手柄 */}
             {layout === 'float' && (
