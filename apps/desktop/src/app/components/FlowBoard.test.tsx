@@ -228,6 +228,16 @@ describe("FlowBoard node review", () => {
 });
 
 describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
+  it("keeps the setup steps collapsed until the author asks to see them", async () => {
+    const user = userEvent.setup();
+    render(<FlowBoard projectPath="/tmp/proj" />);
+    const summary = screen.getByText("查看立项流程 · 6 步");
+    const details = summary.closest("details");
+    expect(details).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(details).toHaveAttribute("open");
+  });
+
   it("disables Stage 1 launch while the brief is empty", () => {
     render(<FlowBoard projectPath="/tmp/proj" />);
     expect(

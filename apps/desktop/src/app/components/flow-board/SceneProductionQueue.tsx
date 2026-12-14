@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { CheckCircle2 } from 'lucide-react';
 import type {
   SceneApprovalStatus,
   ScenePlan,
@@ -108,29 +107,7 @@ export function SceneProductionQueue({
 
   return (
     <section aria-label="Stage 2 分场制作队列" className="space-y-4">
-      {/* Stage 2 Section Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-container-low p-4">
-        <h3 className="text-base font-semibold text-foreground">Stage 2 · 分场制作队列</h3>
-
-        {/* Progress Counters */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-surface-container-lowest px-2.5 py-1 font-medium">
-            <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-            通过并锁定：{stats.approved} / {scenes.length}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-surface-container-lowest px-2.5 py-1 font-medium text-muted-foreground">
-            草稿：{stats.drafted}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-surface-container-lowest px-2.5 py-1 font-medium text-muted-foreground">
-            待生成：{stats.pending}
-          </span>
-          {stats.stale > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 font-medium text-amber-800 dark:text-amber-300">
-              陈旧：{stats.stale}
-            </span>
-          )}
-        </div>
-      </div>
+      <h3 className="text-base font-semibold text-foreground">Stage 2 · 分场制作队列</h3>
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border/60 pb-2 text-xs">
@@ -138,6 +115,7 @@ export function SceneProductionQueue({
         <button
           type="button"
           onClick={() => setFilter("all")}
+          aria-pressed={filter === "all"}
           className={`rounded-lg px-2.5 py-1 transition-colors ${
             filter === "all"
               ? "bg-primary text-primary-foreground font-medium"
@@ -149,6 +127,7 @@ export function SceneProductionQueue({
         <button
           type="button"
           onClick={() => setFilter("pending")}
+          aria-pressed={filter === "pending"}
           className={`rounded-lg px-2.5 py-1 transition-colors ${
             filter === "pending"
               ? "bg-primary text-primary-foreground font-medium"
@@ -160,6 +139,7 @@ export function SceneProductionQueue({
         <button
           type="button"
           onClick={() => setFilter("drafted")}
+          aria-pressed={filter === "drafted"}
           className={`rounded-lg px-2.5 py-1 transition-colors ${
             filter === "drafted"
               ? "bg-primary text-primary-foreground font-medium"
@@ -171,6 +151,7 @@ export function SceneProductionQueue({
         <button
           type="button"
           onClick={() => setFilter("approved")}
+          aria-pressed={filter === "approved"}
           className={`rounded-lg px-2.5 py-1 transition-colors ${
             filter === "approved"
               ? "bg-primary text-primary-foreground font-medium"
@@ -183,6 +164,7 @@ export function SceneProductionQueue({
           <button
             type="button"
             onClick={() => setFilter("stale")}
+            aria-pressed={filter === "stale"}
             className={`rounded-lg px-2.5 py-1 transition-colors ${
               filter === "stale"
                 ? "bg-amber-600 text-white font-medium"
@@ -195,7 +177,7 @@ export function SceneProductionQueue({
       </div>
 
       {/* Scene Cards Grid */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
         {filteredScenes.map((scene) => {
           const hasScript = Boolean(
             plan.scenes?.includes(scene.file) ||

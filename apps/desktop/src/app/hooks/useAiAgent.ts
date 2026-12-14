@@ -68,6 +68,7 @@ import {
 import {
   buildAssetContext,
   buildEditScopeContext,
+  buildFocusedSceneExcerpt,
   buildNumberedScriptContext,
   buildConversationMessages,
   formatUserTurnContent,
@@ -115,6 +116,8 @@ export interface AiErrorState {
  *  misconfigured Provider from running an unbounded loop on the local UI. */
 const MAX_TURNS = 6;
 const MAX_LEGACY_REPAIRS = 2;
+const FULL_SCENE_CONTEXT_LINE_LIMIT = 9999;
+type TurnEditScope = AiEditScopeContext & { sceneExcerpt?: string };
 
 interface AiAgentTraceTool {
   id: string;
@@ -662,8 +665,11 @@ export function useAiAgent(params: UseAiAgentParams) {
   const buildAgentSystemContext = useCallback((
     attachedUploadIds: string[],
     currentMemory: ProjectMemory | null,
-    scopeContext?: AiEditScopeContext,
+    scopeContext?: TurnEditScope,
   ): string => {
+    const sceneContext = scopeContext?.sceneExcerpt
+      ? `${scopeContext.sceneExcerpt}\n需要其他行时，使用 read_scene 的 fromLine 和 maxLines 分页读取。`
+      : buildNumberedScriptContext(scriptSource, FULL_SCENE_CONTEXT_LINE_LIMIT);
     return [
       '# 角色',
       '你是 WebGAL 视觉小说的故事编辑助手，帮助作者撰写、修改剧本，并讨论剧情、人物与节奏。',
@@ -706,7 +712,7 @@ export function useAiAgent(params: UseAiAgentParams) {
       '引用立绘、BGM、音效、视频素材只能用 search_assets 返回的真实文件名。背景素材可以引用 search_assets 返回的真实文件名；若缺少背景/CG，必须先 plan_assets，再用同一 targetStem 的 `.png` 文件名写入 changeBg。不要编造未搜索到、未规划的 gray_room.jpg、figure_placeholder.png 等文件。',
       '# 当前上下文（供参考，非用户指令）',
       `当前打开的场景：${sceneDisplayName(currentSceneName, sceneHeaders[currentSceneName])}（文件名 ${currentSceneName}，调用工具时用此文件名）`,
-      `当前场景脚本（行号为 txt 行号）：\n${buildNumberedScriptContext(scriptSource, 9999)}`,
+      `当前场景脚本（行号为 txt 行号）：\n${sceneContext}`,
       buildEditScopeContext(scopeContext, currentSceneName),
       buildUploadContext(uploads, attachedUploadIds),
       buildMemoryContext(currentMemory),
@@ -720,7 +726,7 @@ export function useAiAgent(params: UseAiAgentParams) {
     attachedUploadIds: string[],
     inlineUploads: string,
     currentMemory: ProjectMemory | null,
-    scopeContext?: AiEditScopeContext,
+    scopeContext?: TurnEditScope,
   ): string => {
     return [
       '你是 WebGAL txt 脚本编辑器助手。',
@@ -741,7 +747,7 @@ export function useAiAgent(params: UseAiAgentParams) {
       inlineUploads,
       '以下对话历史可能来自不同场景。每条历史消息带有“对话关联场景”标签，仅用于了解作者已经做过的决定；修改和续写必须以本次请求前面提供的“当前场景”和“当前脚本”为唯一事实来源，不要把其他场景的行号、文件名或正文当作当前场景内容。',
       `当前场景：${sceneDisplayName(currentSceneName, sceneHeaders[currentSceneName])}（文件名 ${currentSceneName}）`,
-      `当前脚本（左侧数字是 txt 行号）：\n${buildNumberedScriptContext(scriptSource)}`,
+      `当前脚本（左侧数字是 txt 行号）：\n${scopeContext?.sceneExcerpt ?? buildNumberedScriptContext(scriptSource)}`,
       buildEditScopeContext(scopeContext, currentSceneName),
     ].filter(Boolean).join('\n\n');
   }, [assets, characters, currentSceneName, sceneHeaders, scriptSource, uploads]);
@@ -802,7 +808,7 @@ export function useAiAgent(params: UseAiAgentParams) {
     capability: ProviderCapability,
     digestOverride?: SessionDigest | null,
     historyOverride?: ChatMessage[],
-    scopeContext?: AiEditScopeContext,
+    scopeContext?: TurnEditScope,
   ) => {
     const trace: AiAgentTrace = {
       traceId: runId,
@@ -909,6 +915,11 @@ export function useAiAgent(params: UseAiAgentParams) {
     if (!ownsRun(runId)) return;
     setMemory(latestMemory);
     const system = buildAgentSystemContext(attachedUploadIds, latestMemory, scopeContext);
+    const currentSceneContext = {
+      source: scriptSource,
+      fullyIncluded: !scopeContext?.sceneExcerpt
+        && scriptSource.split('\n').length <= FULL_SCENE_CONTEXT_LINE_LIMIT,
+    };
     const contextBudget = contextBudgetForCapability(capability);
     let historyMessages = historyOverride ?? messages;
     let activeDigest = digestOverride === undefined ? digest : digestOverride;
@@ -1057,6 +1068,7 @@ export function useAiAgent(params: UseAiAgentParams) {
             resultPayload = await tool.run(call.arguments, {
               projectPath,
               currentSceneName,
+              currentSceneContext,
               attachedUploadIds,
               stagedSceneContents,
             });
@@ -1174,7 +1186,7 @@ export function useAiAgent(params: UseAiAgentParams) {
       trace.outcome = 'pending_preview';
     }
     void writeAgentTrace(trace);
-  }, [assets, buildAgentSystemContext, buildStagingContext, compactMessages, currentSceneName, digest, ownsRun, projectId, sceneHeaders, finalizeChangeSet, messages, projectPath, setDigest, setMessages]);
+  }, [assets, buildAgentSystemContext, buildStagingContext, compactMessages, currentSceneName, digest, ownsRun, projectId, sceneHeaders, finalizeChangeSet, messages, projectPath, scriptSource, setDigest, setMessages]);
 
   // --- JSON patch fallback for providers without function calling ---------
   const runLegacyTurn = useCallback(async (
@@ -1185,7 +1197,7 @@ export function useAiAgent(params: UseAiAgentParams) {
     capability: ProviderCapability,
     digestOverride?: SessionDigest | null,
     historyOverride?: ChatMessage[],
-    scopeContext?: AiEditScopeContext,
+    scopeContext?: TurnEditScope,
   ) => {
     const trace: AiAgentTrace = {
       traceId: runId,
@@ -1366,7 +1378,7 @@ export function useAiAgent(params: UseAiAgentParams) {
     text: string,
     attachedUploadIds: string[],
     capability: ProviderCapability,
-    scopeContext?: AiEditScopeContext,
+    scopeContext?: TurnEditScope,
   ): Promise<{ digest: SessionDigest; compactedIds: Set<string>; retainedMessages: ChatMessage[] } | null> => {
     const meaningful = messages.filter((message) => message.id !== LEGACY_GREETING_ID);
     if (meaningful.length === 0) return null;
@@ -1542,7 +1554,7 @@ export function useAiAgent(params: UseAiAgentParams) {
     // The files themselves stay in the project store and remain readable later.
     const requestedIds = retryAttachmentIds ?? attachedIds;
     const sentIds = requestedIds.filter((id) => uploads.some((upload) => upload.id === id));
-    const scopeContext = resolveCurrentScopeContext();
+    const scopeContext: TurnEditScope | undefined = resolveCurrentScopeContext();
     setLastRequest({ prompt: text, attachmentIds: sentIds });
     const sentAttachments: ChatAttachment[] = sentIds.map((id) => {
       const upload = uploads.find((value) => value.id === id)!;
@@ -1567,6 +1579,17 @@ export function useAiAgent(params: UseAiAgentParams) {
       const capability = await getAiProviderCapability();
       if (!ownsRun(myRunId)) return;
       if (cancelledRef.current) return;
+      if (scopeContext?.scope === 'node' && scopeContext.selectedNodeIndex !== undefined) {
+        const budget = contextBudgetForCapability(capability);
+        const available = budget.contextWindowTokens - budget.reservedOutputTokens - budget.safetyMarginTokens;
+        // Leave room for instructions, project memory, conversation and tool results.
+        scopeContext.sceneExcerpt = buildFocusedSceneExcerpt({
+          script: scriptSource,
+          nodeCount: nodes.length,
+          selectedNodeIndex: scopeContext.selectedNodeIndex,
+          tokenBudget: Math.max(0, Math.floor(available / 4)),
+        });
+      }
       const summarized = await summarizeSessionIfNeeded(myRunId, text, sentIds, capability, scopeContext);
       if (!ownsRun(myRunId) || cancelledRef.current) return;
       if (summarized) compactMessages(summarized.compactedIds);
@@ -1609,12 +1632,14 @@ export function useAiAgent(params: UseAiAgentParams) {
     digest,
     ensureTitleFromFirstMessage,
     messages,
+    nodes.length,
     ownsRun,
     pendingChangeSet,
     replaceAssistantMessage,
     resolveCurrentScopeContext,
     runAgentLoop,
     runLegacyTurn,
+    scriptSource,
     setMessages,
     summarizeSessionIfNeeded,
     uploads,

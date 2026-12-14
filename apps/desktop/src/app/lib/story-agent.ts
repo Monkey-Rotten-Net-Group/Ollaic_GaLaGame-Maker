@@ -2,6 +2,7 @@ import type { AssetInfo } from './assets-ipc';
 import type { AiChatMessage } from './ai-ipc';
 import type { SessionDigest } from '../hooks/useChatSession';
 import type { WebGalNode } from './webgal-types';
+import { estimateContextTokens } from './agent-context-budget';
 
 export type AiEditScope = 'node' | 'scene' | 'full';
 
@@ -42,17 +43,69 @@ function uniqueByName(assets: AssetInfo[]): AssetInfo[] {
   return result;
 }
 
-export function buildNumberedScriptContext(script: string, maxLines = 120): string {
+const DEFAULT_SCRIPT_CONTEXT_LINES = 120;
+
+export function buildNumberedScriptContext(script: string, maxLines = DEFAULT_SCRIPT_CONTEXT_LINES): string {
   const lines = script.split('\n');
-  const visible = lines.length > maxLines
+  const truncated = lines.length > maxLines;
+  const visible = truncated
     ? [...lines.slice(0, 40), '; ...中间内容已省略...', ...lines.slice(-80)]
     : lines;
-  const omitted = lines.length > maxLines ? lines.length - visible.length + 1 : 0;
+  const omitted = truncated ? lines.length - visible.length + 1 : 0;
   return visible.map((line, index) => {
-    if (line === '; ...中间内容已省略...') return line;
-    const lineNo = lines.length > maxLines && index > 40 ? index + omitted : index + 1;
+    if (truncated && index === 40) return line;
+    const lineNo = truncated && index > 40 ? index + omitted : index + 1;
     return `${lineNo}: ${line}`;
   }).join('\n');
+}
+
+export function buildFocusedSceneExcerpt({
+  script, selectedNodeIndex, nodeCount, tokenBudget,
+}: {
+  script: string;
+  selectedNodeIndex: number;
+  nodeCount: number;
+  tokenBudget: number;
+}): string | undefined {
+  const lines = script.replace(/\r\n/g, '\n').split('\n');
+  if (lines.length <= DEFAULT_SCRIPT_CONTEXT_LINES && estimateContextTokens(script) <= tokenBudget) {
+    return undefined;
+  }
+
+  // The WebGAL parser yields one node per non-blank source line. Node order
+  // counts comments but skips blank lines, so it is not the patch line number.
+  let focus: number | undefined;
+  let sourceNodeCount = 0;
+  for (const [index, line] of lines.entries()) {
+    if (!/\P{White_Space}/u.test(line)) continue;
+    if (sourceNodeCount === selectedNodeIndex) focus = index;
+    sourceNodeCount += 1;
+  }
+  if (sourceNodeCount !== nodeCount || focus === undefined) return undefined;
+
+  const numbered = (index: number) => `${index + 1}: ${lines[index]}`;
+  const lineCost = (index: number) => index < 0 || index >= lines.length
+    ? Infinity
+    : estimateContextTokens(`${numbered(index)}\n`);
+  let first = focus;
+  let last = focus;
+  let remaining = tokenBudget - estimateContextTokens(numbered(focus));
+  let before = lineCost(first - 1);
+  let after = lineCost(last + 1);
+  while (last - first + 1 < DEFAULT_SCRIPT_CONTEXT_LINES) {
+    if (before > remaining && after > remaining) break;
+    if (before <= remaining && (focus - first <= last - focus || after > remaining)) {
+      first -= 1;
+      remaining -= before;
+      before = lineCost(first - 1);
+    } else {
+      last += 1;
+      remaining -= after;
+      after = lineCost(last + 1);
+    }
+  }
+  const body = lines.slice(first, last + 1).map((_, offset) => numbered(first + offset));
+  return [`节选第 ${first + 1}–${last + 1} 行，共 ${lines.length} 行。选中第 ${focus + 1} 行。`, ...body].join('\n');
 }
 
 export function buildAssetContext(assets: AssetInfo[], limitPerCategory = 24): string {

@@ -65,6 +65,8 @@ vi.mock('../lib/ai-uploads-ipc', () => ({
 import { useAiAgent } from './useAiAgent';
 import { clearProjectAiRuntime } from '../lib/project-ai-runtime';
 import { aiChatTurn, appendAiAgentTrace, getAiProviderCapability } from '../lib/ai-ipc';
+import { getTool } from '../lib/ai-tools';
+import { parseScene, serializeScene } from '../lib/webgal-ipc';
 import type { WebGalNode } from '../lib/webgal-types';
 
 function makeNode(id: string, content: string): WebGalNode {
@@ -104,6 +106,7 @@ function makeParams(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(aiChatTurn).mockReset();
   clearProjectAiRuntime();
   if (typeof window !== 'undefined' && window.localStorage) {
     window.localStorage.clear();
@@ -169,6 +172,63 @@ describe('useAiAgent edit scope isolation and reactivity', () => {
 
     const userMessages = result.current.messages.filter((m) => m.role === 'user');
     expect(userMessages.map((m) => m.content)).toEqual(['1', '1']);
+  });
+
+  it.each([true, false])('previews an edit to the selected source line in a long scene (tools=%s)', async (chatTools) => {
+    const nodes = Array.from({ length: 500 }, (_, index) => makeNode(
+      `n${index}`, `对白 ${index} ${'夜里传来模糊的广播声音，林夏站在窗边沉默着。'.repeat(4)}`,
+    ));
+    const selectedNode = nodes[439];
+    const scriptSource = nodes.map((node) => `林夏:${node.content};`).join('\r\n\r\n');
+    const file = 'start.txt';
+    const patch = {
+      type: 'replace',
+      file,
+      startLine: 879,
+      endLine: 879,
+      anchorText: `林夏:${selectedNode.content};`,
+      text: '林夏:广播停了。;',
+    };
+    const patchedSource = scriptSource.replace(/\r\n/g, '\n').replace(patch.anchorText, patch.text);
+    vi.mocked(parseScene).mockResolvedValueOnce(nodes);
+    vi.mocked(serializeScene).mockResolvedValueOnce(patchedSource);
+    vi.mocked(getAiProviderCapability).mockResolvedValue({
+      chatTools,
+      jsonMode: true,
+      streamingCancellation: true,
+      mediaUrlOutput: true,
+      chatDeadlineMs: 120_000,
+      flowStepDeadlineMs: 120_000,
+      mediaFetchDeadlineMs: 30_000,
+      contextWindowTokens: 12_000,
+      maxOutputTokens: 1_000,
+    });
+    if (chatTools) {
+      const actualTools = await vi.importActual<typeof import('../lib/ai-tools')>('../lib/ai-tools');
+      vi.mocked(getTool).mockImplementationOnce(actualTools.getTool);
+      vi.mocked(aiChatTurn)
+        .mockResolvedValueOnce({
+          text: '',
+          toolCalls: [{ id: 'edit-dialogue', name: 'edit_scene', arguments: { file, patches: [patch] } }],
+        })
+        .mockResolvedValueOnce({ text: '已修改选中的对白', toolCalls: [] });
+    } else {
+      vi.mocked(aiChatTurn).mockResolvedValueOnce({ text: JSON.stringify({ patches: [patch] }), toolCalls: [] });
+    }
+    const params = makeParams({ nodes, selectedNode, scriptSource });
+    const { result } = renderHook(() => useAiAgent(params), { wrapper: MemoryRouter });
+
+    await act(async () => { await result.current.sendPrompt('修改选中的对白'); });
+
+    expect(aiChatTurn).toHaveBeenCalledTimes(chatTools ? 2 : 1);
+    const system = vi.mocked(aiChatTurn).mock.calls[0]?.[1][0]?.content;
+    expect(system).toContain('879: 林夏:对白 439');
+    expect(system).not.toContain('1: 林夏:对白 0');
+    expect(parseScene).toHaveBeenCalledWith(patchedSource);
+    expect(result.current.pendingChangeSet?.edits).toMatchObject([
+      { kind: 'scene', file, beforeContent: scriptSource, afterContent: patchedSource },
+    ]);
+    expect(params.setScriptSource).not.toHaveBeenCalled();
   });
 
   it('activates node scope on selection, falls back to scene on clear, and preserves manual full scope', async () => {

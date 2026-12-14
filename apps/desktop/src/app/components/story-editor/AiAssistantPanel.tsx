@@ -7,7 +7,8 @@ import type { SceneHeader } from '../../lib/webgal-ipc';
 import type { WebGalNode } from '../../lib/webgal-types';
 import { resolveEffectiveEditScope, type AiEditScope } from '../../lib/story-agent';
 import { useChatModelSelection } from '../../hooks/useChatModelSelection';
-import { INITIAL_AI_MESSAGE, type useAiAgent } from '../../hooks/useAiAgent';
+import { type useAiAgent } from '../../hooks/useAiAgent';
+import { LEGACY_GREETING_ID } from '../../hooks/useChatSession';
 import { getConfiguredModels } from '../../lib/ai-models';
 import { AiMessageBubble } from '../AiMessageBubble';
 import { ChangeSetCard } from '../AiPendingCard';
@@ -364,7 +365,7 @@ export function AiAssistantPanel({
   };
 
   const scopeLabelId = useId();
-  const conversation = aiAgent.messages.filter((message) => message.id !== INITIAL_AI_MESSAGE.id);
+  const conversation = aiAgent.messages.filter((message) => message.id !== LEGACY_GREETING_ID);
   const nodeIndexLabel =
     selectedNodeIndex !== undefined && selectedNodeIndex >= 0
       ? String(selectedNodeIndex + 1).padStart(2, '0')
@@ -589,6 +590,12 @@ export function AiAssistantPanel({
           className="space-y-3"
           ref={(element) => { element?.toggleAttribute('inert', disabled || aiAgent.busy || aiAgent.committing || !!aiAgent.pendingChangeSet); }}
         >
+          {conversation.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              <span>还没有对话。</span>
+              {selectedNode ? '直接提问，会带上当前选中的这一句。' : '选中一句台词再提问，或直接描述要改什么。'}
+            </p>
+          )}
           {conversation.map((message) => (
             <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <AiMessageBubble

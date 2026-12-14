@@ -558,13 +558,10 @@ export function FlowBoardView({
                     />
                   </section>
 
-                  <section
-                    aria-label="Stage 1 流程预览"
-                    className="overflow-hidden rounded-xl border border-border"
-                  >
-                    <h2 className="bg-surface-container-low px-4 py-3 text-sm font-semibold">
-                      立项流程
-                    </h2>
+                  <details className="overflow-hidden rounded-xl border border-border">
+                    <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-surface-container-low focus-visible:outline-primary">
+                      查看立项流程 · 6 步
+                    </summary>
                     <ol className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                       {STAGE1_PREVIEW_STEPS.map((id, idx) => (
                         <li
@@ -583,7 +580,7 @@ export function FlowBoardView({
                         </li>
                       ))}
                     </ol>
-                  </section>
+                  </details>
 
                   <section
                     aria-label="运行前检查"
@@ -664,26 +661,24 @@ export function FlowBoardView({
                 <>
                   {/* Stage 1 Global Bible Summary Card */}
                   {plan?.synopsis && (
-                    <section
+                    <details
                       aria-label="故事概览"
+                      open={!hasPlanScenes}
                       className="rounded-xl border border-border bg-surface-container-low p-4"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <summary className="cursor-pointer text-sm font-semibold focus-visible:outline-primary">
+                        <span className="inline-flex flex-wrap items-center gap-2">
                           <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
                             1
                           </span>
-                          <h2 className="text-sm font-semibold">
-                            Stage 1 · 故事概览与角色定锚
-                          </h2>
-                        </div>
-                        {isSceneScope && (
-                          <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                            全局设定已锁定 · 当前正执行单场制作 ({activeSceneId}
-                            )
-                          </span>
-                        )}
-                      </div>
+                          <span>Stage 1 · 故事概览与角色定锚</span>
+                          {isSceneScope && (
+                            <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                              全局设定已锁定 · 当前正执行单场制作 ({activeSceneId})
+                            </span>
+                          )}
+                        </span>
+                      </summary>
                       <p className="mt-2 text-sm leading-6">{plan.synopsis}</p>
                       {deviation && deviation.lost.length > 0 && (
                         <p
@@ -715,7 +710,7 @@ export function FlowBoardView({
                           ))}
                         </div>
                       )}
-                    </section>
+                    </details>
                   )}
 
                   {/* Active Run Steps (Stage 1 Setup Steps OR Current Single-Scene Steps) */}
@@ -882,24 +877,10 @@ export function FlowBoardView({
                       </div>
                     </section>
                   )}
+                  {plan && hasPlanScenes && (
                   <SceneProductionQueue
                     projectPath={projectPath}
-                    plan={
-                      plan ?? {
-                        version: 1,
-                        prompt,
-                        synopsis: "",
-                        memory: { worldbook: "", glossary: {} },
-                        chapters: [],
-                        characters: [],
-                        scenePlans: [],
-                        branches: { entryScene: "", edges: [] },
-                        sceneDrafts: [],
-                        assetPlan: [],
-                        scenes: [],
-                        pipelineRuns: [],
-                      }
-                    }
+                    plan={plan}
                     busy={blocked || busy}
                     selectedSceneId={selectedSceneId}
                     onSelectScene={(scene) => {
@@ -912,6 +893,7 @@ export function FlowBoardView({
                     onApproveScene={approveScene}
                     onUnlockScene={unlockScene}
                   />
+                  )}
                 </>
               )}
             </div>
