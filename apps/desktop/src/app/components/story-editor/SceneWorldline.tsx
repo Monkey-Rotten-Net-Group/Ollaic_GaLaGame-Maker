@@ -4,9 +4,37 @@ import {
 } from 'lucide-react';
 import type { SceneHeader } from '../../lib/webgal-ipc';
 import type { SceneLink, WebGalNode } from '../../lib/webgal-types';
-import { isMetadataComment } from '../../lib/webgal-types';
+import { isMachineComment, isMetadataComment } from '../../lib/webgal-types';
 import { SceneGraph } from '../SceneGraph';
 import { commandIconFor, commandToneFor, getCommandSummary } from './command-presentation';
+
+function useIndexNodes(nodes: WebGalNode[]) {
+  const [showMachineComments, setShowMachineComments] = useState(false);
+  const machineCommentCount = nodes.filter(isMachineComment).length;
+  const visibleNodes = nodes.filter(
+    (node) => !isMetadataComment(node) && (node.type !== 'comment' || node.content?.trim()) && (showMachineComments || !isMachineComment(node)),
+  );
+  return {
+    visibleNodes,
+    machineCommentCount,
+    showMachineComments,
+    toggleMachineComments: () => setShowMachineComments((value) => !value),
+  };
+}
+
+function MachineCommentToggle({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  if (count === 0) return null;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="rounded px-1.5 py-0.5 font-mono-family text-[10px] text-muted-foreground transition-colors hover:bg-surface-container-high hover:text-foreground"
+    >
+      本场有 {count} 条制作注释 · {open ? '收起' : '展开'}
+    </button>
+  );
+}
 
 interface SceneWorldlinePanelProps {
   scenes: string[];
@@ -60,7 +88,7 @@ export function FullScreenWorldline({
   onDeleteNode,
   onJumpToIndex,
 }: FullScreenWorldlineProps) {
-  const visibleNodes = nodes.filter((node) => !isMetadataComment(node) && (node.type !== 'comment' || node.content?.trim()));
+  const { visibleNodes, machineCommentCount, showMachineComments, toggleMachineComments } = useIndexNodes(nodes);
   const [ctxMenu, setCtxMenu] = useState<{ sceneName: string; x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState(1);
 
@@ -231,10 +259,13 @@ export function FullScreenWorldline({
         <div className="hidden w-60 shrink-0 flex-col border-l xl:flex border-border bg-surface-container-lowest">
           <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3">
             <span className="font-mono-family text-[10px] font-semibold uppercase tracking-widest text-on-surface-variant">当前场景索引</span>
-            <span className="font-mono-family text-[10px] text-muted-foreground">{visibleNodes.length}</span>
+            <span className="flex items-center gap-1">
+              <MachineCommentToggle count={machineCommentCount} open={showMachineComments} onToggle={toggleMachineComments} />
+              <span className="font-mono-family text-[10px] text-muted-foreground">{visibleNodes.length}</span>
+            </span>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {visibleNodes.map((node, index) => {
+            {visibleNodes.map((node) => {
               const Icon = commandIconFor(node.type);
               const sel = selectedNode?.id === node.id;
               const charColor = node.type === 'dialogue' && node.character && characterColors?.[node.character]
@@ -254,7 +285,7 @@ export function FullScreenWorldline({
                   >
                     <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${commandToneFor(node.type)}`} />
                     <span className="min-w-0 flex-1">
-                      <span className="block font-mono-family text-[10px] text-muted-foreground">{index + 1} {node.type}</span>
+                      <span className="block font-mono-family text-[10px] text-muted-foreground">{nodeIndex + 1} {node.type}</span>
                       <span className="block truncate text-xs text-on-surface">{getCommandSummary(node)}</span>
                     </span>
                     {charColor && (
@@ -309,7 +340,7 @@ export function SceneWorldlinePanel({
   onDeleteNode,
   onJumpToIndex,
 }: SceneWorldlinePanelProps) {
-  const visibleNodes = nodes.filter((node) => !isMetadataComment(node) && (node.type !== 'comment' || node.content?.trim()));
+  const { visibleNodes, machineCommentCount, showMachineComments, toggleMachineComments } = useIndexNodes(nodes);
 
   return (
     <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-surface-container-lowest">
@@ -342,10 +373,13 @@ export function SceneWorldlinePanel({
 
       <div className="flex h-10 items-center justify-between border-b border-border px-3">
         <span className="font-mono-family text-[10px] font-semibold uppercase tracking-widest text-on-surface-variant">当前场景索引</span>
-        <span className="font-mono-family text-[10px] text-muted-foreground">{visibleNodes.length}</span>
+        <span className="flex items-center gap-1">
+          <MachineCommentToggle count={machineCommentCount} open={showMachineComments} onToggle={toggleMachineComments} />
+          <span className="font-mono-family text-[10px] text-muted-foreground">{visibleNodes.length}</span>
+        </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {visibleNodes.map((node, index) => {
+        {visibleNodes.map((node) => {
           const Icon = commandIconFor(node.type);
           const selected = selectedNode?.id === node.id;
           const charColor = node.type === 'dialogue' && node.character && characterColors?.[node.character]
@@ -367,7 +401,7 @@ export function SceneWorldlinePanel({
               >
                 <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${commandToneFor(node.type)}`} />
                 <span className="min-w-0 flex-1">
-                  <span className="block font-mono-family text-[10px] text-muted-foreground">{index + 1} {node.type}</span>
+                  <span className="block font-mono-family text-[10px] text-muted-foreground">{nodeIndex + 1} {node.type}</span>
                   <span className="block truncate text-xs text-on-surface">{getCommandSummary(node)}</span>
                 </span>
                 {charColor && (

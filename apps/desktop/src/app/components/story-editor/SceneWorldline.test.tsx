@@ -121,3 +121,51 @@ describe('OllaicTopBar navigation integration', () => {
     expect(screen.queryByRole('button', { name: /生产流|脚本流|^场景$/ })).not.toBeInTheDocument();
   });
 });
+describe('FullScreenWorldline production comments', () => {
+  const productionNodes: WebGalNode[] = [
+    {
+      id: 'c1',
+      type: 'comment',
+      content: 'Ollaic Agent scene: opening',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+    {
+      id: 'd1',
+      type: 'dialogue',
+      character: '陆川',
+      content: '……',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+    {
+      id: 'c2',
+      type: 'comment',
+      content: 'Planned assets in this production: 3',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    },
+  ];
+
+  it('folds production comments in the index and reveals them on demand', async () => {
+    const user = userEvent.setup();
+    renderWorldline({ nodes: productionNodes });
+    expect(screen.queryByText(/Ollaic Agent scene/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /本场有 2 条制作注释/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /本场有 2 条制作注释/ }));
+    expect(screen.getByText(/Ollaic Agent scene/)).toBeInTheDocument();
+    expect(screen.getByText(/Planned assets in this production/)).toBeInTheDocument();
+  });
+
+  it('runs from the real node position even while comments are folded', async () => {
+    const user = userEvent.setup();
+    const onJumpToIndex = vi.fn();
+    renderWorldline({ nodes: productionNodes, onJumpToIndex });
+    await user.click(screen.getByRole('button', { name: '运行到此处' }));
+    expect(onJumpToIndex).toHaveBeenCalledExactlyOnceWith(1);
+  });
+});

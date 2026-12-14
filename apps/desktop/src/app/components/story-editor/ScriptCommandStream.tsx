@@ -10,6 +10,7 @@ import type { SceneHeader } from '../../lib/webgal-ipc';
 import type { WebGalCommandType, WebGalNode } from '../../lib/webgal-types';
 import {
   categoryLabels, categoryTagClass, commandCategories, commandLabels, getCommandCategory,
+  isMachineComment,
   isMetadataComment,
 } from '../../lib/webgal-types';
 import { figureLabel } from '../../lib/node-display';
@@ -877,6 +878,8 @@ export function ScriptCommandStream({
   displayMode = 'stream',
 }: ScriptCommandStreamProps) {
   const query = searchQuery?.trim().toLowerCase() ?? '';
+  const [showMachineComments, setShowMachineComments] = useState(false);
+  const machineCommentCount = useMemo(() => nodes.filter(isMachineComment).length, [nodes]);
   const isCompact = displayMode === 'compact';
 
   // Right-click on empty area (between/around cards) → paste at the position
@@ -962,7 +965,9 @@ export function ScriptCommandStream({
             .toLowerCase();
           return haystack.includes(query);
         })
-    : nodes.map((node, index) => ({ node, index })).filter(({ node }) => !isMetadataComment(node));
+    : nodes
+        .map((node, index) => ({ node, index }))
+        .filter(({ node }) => !isMetadataComment(node) && (showMachineComments || !isMachineComment(node)));
 
   interface ScriptSection {
     id: string;
@@ -992,7 +997,7 @@ export function ScriptCommandStream({
         let title = '';
         if (index > 0) {
           const prevNode = nodes[index - 1];
-          if (prevNode && prevNode.type === 'comment' && !isMetadataComment(prevNode) && prevNode.content?.trim()) {
+          if (prevNode && prevNode.type === 'comment' && !isMetadataComment(prevNode) && !isMachineComment(prevNode) && prevNode.content?.trim()) {
             title = prevNode.content.trim().replace(/^[;；]\s*/, '').replace(/^小节[：:]\s*/, '');
           }
         }
@@ -1102,6 +1107,16 @@ export function ScriptCommandStream({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {machineCommentCount > 0 && !query && (
+            <button
+              type="button"
+              aria-expanded={showMachineComments}
+              onClick={() => setShowMachineComments((value) => !value)}
+              className="rounded-md border border-border/70 bg-surface-container px-2.5 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-surface-container-high transition-colors cursor-pointer"
+            >
+              本场有 {machineCommentCount} 条制作注释 · {showMachineComments ? '收起' : '展开'}
+            </button>
+          )}
           {hasMultipleSections && !query && (
             <button
               type="button"
