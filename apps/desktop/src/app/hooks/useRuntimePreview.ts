@@ -28,10 +28,13 @@ export function useRuntimePreview(
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const lastSentRef = useRef<string | null>(null);
+  const heldSourceSyncRef = useRef(false);
   const pendingJumpRef = useRef<{
     project: string | null;
     scene: string;
     sentence: number;
+    source: string;
+    scriptChanging: boolean;
   } | null>(null);
   const syncTimerRef = useRef<number>();
   const frameLoadedRef = useRef(false);
@@ -45,6 +48,7 @@ export function useRuntimePreview(
     setReady(false);
     setError(null);
     lastSentRef.current = null;
+    heldSourceSyncRef.current = false;
     frameLoadedRef.current = false;
     engineInitializedRef.current = false;
     void (async () => {
@@ -103,53 +107,81 @@ export function useRuntimePreview(
     };
   }, [projectPath, enabled, revision]);
 
-  const sync = useCallback(() => {
-    const socket = socketRef.current;
-    if (!ready || socket?.readyState !== WebSocket.OPEN) return;
-    const rawScript = sourceRef.current;
-    const currentOptions = optionsRef.current;
-    const script = currentOptions?.entryVariables
-      ? wrapScriptWithEntryVariables(rawScript, currentOptions.entryVariables)
-      : rawScript;
-    if (!engineInitializedRef.current) {
-      // The engine's entry overlay lives outside its React game-state flags.
-      // This debug command dismisses it so TEMP_SCENE is actually visible.
+  const send = useCallback(
+    (fromSourceEffect: boolean) => {
+      const socket = socketRef.current;
+      if (!ready || socket?.readyState !== WebSocket.OPEN) return;
+      const rawScript = sourceRef.current;
+      const currentOptions = optionsRef.current;
+      const script = currentOptions?.entryVariables
+        ? wrapScriptWithEntryVariables(rawScript, currentOptions.entryVariables)
+        : rawScript;
+      if (!engineInitializedRef.current) {
+        // The engine's entry overlay lives outside its React game-state flags.
+        // This debug command dismisses it so TEMP_SCENE is actually visible.
+        socket.send(
+          JSON.stringify({
+            event: "message",
+            data: {
+              command: DebugCommand.REFETCH_TEMPLATE_FILES,
+              sceneMsg: {},
+              stageSyncMsg: {},
+              message: "",
+            },
+          }),
+        );
+        engineInitializedRef.current = true;
+      }
+      const target = pendingJumpRef.current;
+      const jumping = target?.project === projectPath;
+      if (!jumping && fromSourceEffect && heldSourceSyncRef.current) {
+        // The engine already plays the saved file this jump targeted. Sending the
+        // same script as a temp scene would restart it from the first line.
+        heldSourceSyncRef.current = false;
+        lastSentRef.current = script;
+        return;
+      }
+      heldSourceSyncRef.current = false;
       socket.send(
         JSON.stringify({
           event: "message",
           data: {
-            command: DebugCommand.REFETCH_TEMPLATE_FILES,
-            sceneMsg: {},
+            command: jumping ? DebugCommand.JUMP : DebugCommand.TEMP_SCENE,
+            sceneMsg: jumping
+              ? { scene: target.scene, sentence: target.sentence }
+              : {},
             stageSyncMsg: {},
-            message: "",
+            message: jumping ? "Sync" : script,
           },
         }),
       );
-      engineInitializedRef.current = true;
-    }
-    const target = pendingJumpRef.current;
-    const jumping = target?.project === projectPath;
-    socket.send(
-      JSON.stringify({
-        event: "message",
-        data: {
-          command: jumping ? DebugCommand.JUMP : DebugCommand.TEMP_SCENE,
-          sceneMsg: jumping
-            ? { scene: target.scene, sentence: target.sentence }
-            : {},
-          stageSyncMsg: {},
-          message: jumping ? "Sync" : script,
-        },
-      }),
-    );
-    pendingJumpRef.current = null;
-    lastSentRef.current = script;
-  }, [ready, projectPath]);
+      if (jumping) {
+        heldSourceSyncRef.current =
+          target.scriptChanging && script === target.source;
+      }
+      pendingJumpRef.current = null;
+      lastSentRef.current = script;
+    },
+    [ready, projectPath],
+  );
+
+  /** Re-send the current script on an explicit refresh. */
+  const sync = useCallback(() => send(false), [send]);
 
   const jump = useCallback(
-    (scene: string, sentence: number) => {
+    (
+      scene: string,
+      sentence: number,
+      options?: { scriptChanging?: boolean },
+    ) => {
       window.clearTimeout(syncTimerRef.current);
-      pendingJumpRef.current = { project: projectPath, scene, sentence };
+      pendingJumpRef.current = {
+        project: projectPath,
+        scene,
+        sentence,
+        source: sourceRef.current,
+        scriptChanging: options?.scriptChanging === true,
+      };
       sync();
     },
     [projectPath, sync],
@@ -161,9 +193,9 @@ export function useRuntimePreview(
       ? wrapScriptWithEntryVariables(source, options.entryVariables)
       : source;
     if (!ready || script === lastSentRef.current) return;
-    syncTimerRef.current = window.setTimeout(sync, 450);
+    syncTimerRef.current = window.setTimeout(() => send(true), 450);
     return () => window.clearTimeout(syncTimerRef.current);
-  }, [source, serializedVariables, ready, sync, options?.entryVariables]);
+  }, [source, serializedVariables, ready, send, options?.entryVariables]);
 
   return {
     url,

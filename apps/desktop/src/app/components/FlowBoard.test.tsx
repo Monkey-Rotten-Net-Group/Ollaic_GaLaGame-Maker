@@ -86,7 +86,8 @@ beforeEach(() => {
         chatError: null,
         assetError: null,
       } as unknown);
-    if (cmd === "pipeline_run_setup") return Promise.resolve("run_1" as unknown);
+    if (cmd === "pipeline_run_setup")
+      return Promise.resolve("run_1" as unknown);
     if (cmd === "pipeline_get_state")
       return Promise.resolve(runState() as unknown);
     if (cmd === "pipeline_list_runs") return Promise.resolve([] as unknown);
@@ -112,6 +113,58 @@ function stepStatus(id: string): string | null {
       .querySelector(`[data-step-id="${id}"]`)
       ?.getAttribute("data-step-status") ?? null
   );
+}
+
+function textDemoPlan(scenes: string[]) {
+  return {
+    version: 1,
+    prompt: "末班车与旧车票",
+    synopsis: "站台上的告别",
+    memory: { worldbook: "", glossary: {} },
+    chapters: [{ id: "c1", title: "第一章", summary: "" }],
+    characters: [
+      {
+        id: "heroine",
+        name: "林夏",
+        aliases: [],
+        description: "",
+        personality: "",
+        dialogueStyle: "",
+        gender: "female",
+        age: "17",
+      },
+    ],
+    scenes,
+    scenePlans: [
+      {
+        id: "opening",
+        file: "start.txt",
+        chapterId: "c1",
+        title: "站台",
+        summary: "",
+        characterIds: ["heroine"],
+        approvalStatus: scenes.includes("start.txt") ? "drafted" : "pending",
+      },
+      {
+        id: "ending",
+        file: "ending.txt",
+        chapterId: "c1",
+        title: "终点",
+        summary: "",
+        characterIds: ["heroine"],
+        isEnding: true,
+        approvalStatus: scenes.includes("ending.txt") ? "drafted" : "pending",
+      },
+    ],
+    sceneDrafts: [],
+    assetPlan: [],
+    pipelineRuns: [],
+    variables: [],
+    branches: {
+      entryScene: "opening",
+      edges: [{ from: "opening", to: "ending" }],
+    },
+  };
 }
 
 describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
@@ -158,7 +211,9 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
     const initial = mockedInvoke.getMockImplementation()!;
     mockedInvoke.mockImplementation((cmd: string, args) =>
       cmd === "pipeline_run_setup"
-        ? Promise.reject(new Error("项目已有故事内容；请使用单场景生产继续编辑。"))
+        ? Promise.reject(
+            new Error("项目已有故事内容；请使用单场景生产继续编辑。"),
+          )
         : initial(cmd, args),
     );
     const user = userEvent.setup();
@@ -361,7 +416,9 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
       screen.getByRole("button", { name: "查看media-production" }),
     );
     await user.click(screen.getByRole("tab", { name: "输出" }));
-    await user.click(screen.getByRole("button", { name: "应用 bg 候选 1 到素材库" }));
+    await user.click(
+      screen.getByRole("button", { name: "应用 bg 候选 1 到素材库" }),
+    );
     expect(mockedInvoke).toHaveBeenCalledWith("asset_queue_promote_artifact", {
       projectPath: "/tmp/proj",
       taskId: "bg",
@@ -624,9 +681,13 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
     expect(screen.getByText("抉择时刻")).toBeInTheDocument();
 
     await user.click(screen.getByText("抉择时刻"));
-    expect(screen.getByText("当前运行没有此场景的执行记录。")).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: /步骤 Prompt/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '关闭检查器' }));
+    expect(
+      screen.getByText("当前运行没有此场景的执行记录。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: /步骤 Prompt/ }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "关闭检查器" }));
 
     // Trigger 单场景生成「生成本场」 on decision (pending)
     const decisionCard = screen.getByTestId("scene-card-decision");
@@ -642,17 +703,19 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
     expect(
       await screen.findByText("Stage 2 · 单场制作 (decision)"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("天台与旧校舍的悬疑故事"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("天台与旧校舍的悬疑故事")).toBeInTheDocument();
     expect(
       screen.getByText("当前单场制作流水线 (decision)"),
     ).toBeInTheDocument();
 
     await user.click(screen.getByText("旧校舍调查"));
-    expect(screen.getByText("当前运行没有此场景的执行记录。")).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: /步骤 Prompt/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '关闭检查器' }));
+    expect(
+      screen.getByText("当前运行没有此场景的执行记录。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: /步骤 Prompt/ }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "关闭检查器" }));
 
     // Trigger 「通过并锁定」 on investigation (drafted)
     const invCard = screen.getByTestId("scene-card-investigation");
@@ -670,6 +733,73 @@ describe("FlowBoard (Two-Stage Scene-Centric Workflow)", () => {
       await screen.findByText(/单场即时试玩：旧校舍调查/),
     ).toBeInTheDocument();
     expect(screen.getByText("入场模拟变量")).toBeInTheDocument();
+  });
+
+  it("writes the scenes a text demo still needs and reports the fallback as a downgraded sample", async () => {
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "pipeline_get_capabilities")
+        return Promise.resolve({
+          chatError: "未配置对话模型",
+          assetError: "未配置素材接口",
+        } as unknown);
+      if (cmd === "pipeline_list_runs") return Promise.resolve([] as unknown);
+      if (cmd === "pipeline_get_plan")
+        return Promise.resolve(textDemoPlan([]) as unknown);
+      if (cmd === "pipeline_run_text_scene")
+        return Promise.resolve("run_text_1" as unknown);
+      return Promise.resolve(undefined);
+    });
+    const user = userEvent.setup();
+    render(<FlowBoard projectPath="/tmp/proj" />);
+
+    expect(
+      await screen.findByText(/未配置对话模型：现在只能用内置模板继续/),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("status-playable")).toHaveTextContent(
+      "文字未通关",
+    );
+    expect(
+      screen.getByRole("button", { name: "试玩文字 Demo" }),
+    ).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("button", { name: "用本地模板生成文字 Demo" }),
+    );
+    expect(mockedInvoke).toHaveBeenCalledWith("pipeline_run_text_scene", {
+      projectPath: "/tmp/proj",
+      sceneId: "opening",
+      allowLocalFallback: true,
+    });
+  });
+
+  it("plays the text demo once the script reaches an ending", async () => {
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "pipeline_get_capabilities")
+        return Promise.resolve({
+          chatError: null,
+          assetError: null,
+        } as unknown);
+      if (cmd === "pipeline_list_runs") return Promise.resolve([] as unknown);
+      if (cmd === "pipeline_get_plan")
+        return Promise.resolve(
+          textDemoPlan(["start.txt", "ending.txt"]) as unknown,
+        );
+      return Promise.resolve(undefined);
+    });
+    const onPlayTextDemo = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <FlowBoard projectPath="/tmp/proj" onPlayTextDemo={onPlayTextDemo} />,
+    );
+
+    expect(await screen.findByTestId("status-playable")).toHaveTextContent(
+      "文字可通关 · 1 个结局",
+    );
+    expect(
+      screen.queryByRole("button", { name: /生成文字 Demo/ }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "试玩文字 Demo" }));
+    expect(onPlayTextDemo).toHaveBeenCalledTimes(1);
   });
 });
 

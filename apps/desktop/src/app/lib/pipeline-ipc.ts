@@ -55,6 +55,19 @@ export async function pipelineRunScene(
   });
 }
 
+/** Produce one unlocked scene's script without requesting any asset. */
+export async function pipelineRunTextScene(
+  projectPath: string,
+  sceneId: string,
+  allowLocalFallback: boolean,
+): Promise<string> {
+  return invoke<string>("pipeline_run_text_scene", {
+    projectPath,
+    sceneId,
+    allowLocalFallback,
+  });
+}
+
 export async function pipelineApproveScene(
   projectPath: string,
   sceneId: string,

@@ -39,10 +39,7 @@ import {
   type FlowCapabilities,
 } from "../lib/pipeline-ipc";
 import { isAssetQueueStep } from "../lib/pipeline-types";
-import type {
-  RunState,
-  StoryPlan,
-} from "../lib/pipeline-types";
+import type { RunState, StoryPlan } from "../lib/pipeline-types";
 import { useFlowRunController } from "../hooks/useFlowRunController";
 import { SceneProductionQueue } from "./flow-board/SceneProductionQueue";
 
@@ -58,6 +55,7 @@ const STAGE1_PREVIEW_STEPS = [
 export interface FlowBoardProps {
   projectPath: string;
   onOpenArtifact?: (step: FlowStepView, plan: StoryPlan | null) => void;
+  onPlayTextDemo?: () => void;
 }
 
 function formatElapsed(milliseconds: number) {
@@ -98,6 +96,7 @@ export function FlowBoard(props: FlowBoardProps) {
 export function FlowBoardView({
   projectPath,
   onOpenArtifact,
+  onPlayTextDemo,
   controller,
   onClose,
   embedded = false,
@@ -124,6 +123,8 @@ export function FlowBoardView({
     loadLatest,
     runSetup,
     runScene,
+    runTextDemo,
+    textDemo,
     approveScene,
     unlockScene,
     pause,
@@ -208,18 +209,19 @@ export function FlowBoardView({
     state.scope?.type === "scene" ? state.scope.sceneId : null;
   const selectedScene =
     plan?.scenePlans?.find((s) => s.id === selectedSceneId) ?? null;
-  const selectedStep = configuring ? null : selectedScene
-    ? state.scope?.type === 'scene' && state.scope.sceneId === selectedScene.id
-      ? state.steps.find((step) => step.id === 'scene') ?? null
-      : null
-    : state.steps.find((step) => step.id === selectedStepId) ?? null;
+  const selectedStep = configuring
+    ? null
+    : selectedScene
+      ? state.scope?.type === "scene" &&
+        state.scope.sceneId === selectedScene.id
+        ? (state.steps.find((step) => step.id === "scene") ?? null)
+        : null
+      : (state.steps.find((step) => step.id === selectedStepId) ?? null);
 
   const inspectorOpen = Boolean(selectedStep || selectedScene);
 
   useEffect(() => {
-    const modal = Boolean(
-      inspectorOpen && (embedded || !wideInspector),
-    );
+    const modal = Boolean(inspectorOpen && (embedded || !wideInspector));
     const surfaces = [
       headerRef.current,
       workspaceRef.current,
@@ -253,7 +255,6 @@ export function FlowBoardView({
     setSelectedSceneId(null);
     window.setTimeout(() => previousFocusRef.current?.focus(), 0);
   }, []);
-
 
   const capabilityIssues = capabilities
     ? [capabilities.chatError, capabilities.assetError].filter(
@@ -293,6 +294,19 @@ export function FlowBoardView({
     setSelectedStepId(null);
     setSelectedSceneId(null);
     if (await runSetup(prompt)) setNewConfiguration(false);
+  };
+
+  const writtenSceneFiles = new Set(plan?.scenes ?? []);
+  const textDemoTargets = (plan?.scenePlans ?? []).filter(
+    (scene) =>
+      scene.approvalStatus !== "approved" && !writtenSceneFiles.has(scene.file),
+  );
+  const chatMissing = Boolean(capabilities?.chatError) && !allowLocalFallback;
+
+  const startTextDemo = async () => {
+    setSelectedStepId(null);
+    setSelectedSceneId(null);
+    await runTextDemo(chatMissing ? true : allowLocalFallback);
   };
 
   return (
@@ -345,8 +359,8 @@ export function FlowBoardView({
                   onClick={startStage1Setup}
                   disabled={blocked || busy || loading || !canStartSetup}
                 >
-                  {busy ? <Loader2 className="animate-spin" /> : <Play />}{" "}
-                  启动 Stage 1：立项与角色定锚
+                  {busy ? <Loader2 className="animate-spin" /> : <Play />} 启动
+                  Stage 1：立项与角色定锚
                 </Button>
               </>
             ) : (
@@ -531,7 +545,8 @@ export function FlowBoardView({
                           Stage 1 · 全局设定与角色视觉定锚
                         </h2>
                         <p className="mt-0.5 text-xs text-muted-foreground">
-                          先锁死世界观、分支变量、角色设定与基础立绘，确认后再进入 Stage 2 逐场制作
+                          先锁死世界观、分支变量、角色设定与基础立绘，确认后再进入
+                          Stage 2 逐场制作
                         </p>
                       </div>
                     </header>
@@ -593,7 +608,8 @@ export function FlowBoardView({
                         <p
                           className={`mt-2 ${capabilities.chatError ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}
                         >
-                          剧本与策划模型：{capabilities.chatError ?? "对话模型已配置"}
+                          剧本与策划模型：
+                          {capabilities.chatError ?? "对话模型已配置"}
                         </p>
                         {capabilities.chatError && (
                           <p className="mt-1 text-muted-foreground">
@@ -629,7 +645,8 @@ export function FlowBoardView({
                           onCheckedChange={setAllowLocalFallback}
                           aria-label="允许本地内容降级"
                         />
-                        允许本地降级（无外部 API 时使用内置确定性剧本与情绪音库）
+                        允许本地降级（无外部 API
+                        时使用内置确定性剧本与情绪音库）
                       </label>
                     </div>
                   </section>
@@ -653,7 +670,8 @@ export function FlowBoardView({
                         </div>
                         {isSceneScope && (
                           <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                            全局设定已锁定 · 当前正执行单场制作 ({activeSceneId})
+                            全局设定已锁定 · 当前正执行单场制作 ({activeSceneId}
+                            )
                           </span>
                         )}
                       </div>
@@ -663,7 +681,8 @@ export function FlowBoardView({
                           role="status"
                           className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-800 dark:text-amber-300"
                         >
-                          你的设定有 {deviation.lost.length} 条没有出现在剧本里：
+                          你的设定有 {deviation.lost.length}{" "}
+                          条没有出现在剧本里：
                           {deviation.lost.join("、")}
                         </p>
                       )}
@@ -757,9 +776,9 @@ export function FlowBoardView({
                                       ? "bg-destructive/10 text-destructive"
                                       : truth.level === "needsReview"
                                         ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                                      : status === "succeeded"
-                                        ? "bg-emerald-500/10 text-emerald-600"
-                                        : "bg-primary/10 text-primary"
+                                        : status === "succeeded"
+                                          ? "bg-emerald-500/10 text-emerald-600"
+                                          : "bg-primary/10 text-primary"
                                   }`}
                                 >
                                   {icon}
@@ -778,7 +797,7 @@ export function FlowBoardView({
                                       ? "text-destructive"
                                       : truth.level === "needsReview"
                                         ? "text-amber-700 dark:text-amber-300"
-                                      : "text-muted-foreground"
+                                        : "text-muted-foreground"
                                   }`}
                                 >
                                   {truth.label}
@@ -793,27 +812,94 @@ export function FlowBoardView({
                   )}
 
                   {/* Stage 2 Scene Production Queue */}
+                  {hasPlanScenes && (
+                    <section
+                      aria-label="文字 Demo"
+                      className="rounded-xl border border-border bg-surface-container-low p-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 max-w-xl">
+                          <h2 className="text-sm font-semibold">文字 Demo</h2>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            只补写剧本和选项，不申请素材，也不改动已锁定或已有剧本的场次。
+                          </p>
+                          {chatMissing && (
+                            <p
+                              role="status"
+                              className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-800 dark:text-amber-300"
+                            >
+                              未配置对话模型：现在只能用内置模板继续，产出是降级样例，需要你逐场确认。
+                            </p>
+                          )}
+                          {textDemo && (
+                            <p
+                              role="status"
+                              className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"
+                            >
+                              <Loader2 className="size-3.5 animate-spin" />
+                              正在写第 {textDemo.done + 1}/{textDemo.total} 场《
+                              {textDemo.sceneTitle}》
+                            </p>
+                          )}
+                          {!playability.playable && (
+                            <p className="mt-2 text-xs text-muted-foreground">
+                              还不能试玩：{playability.reason}。
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {textDemoTargets.length > 0 && (
+                            <Button
+                              onClick={startTextDemo}
+                              disabled={blocked || busy || loading || checking}
+                            >
+                              {busy ? (
+                                <Loader2 className="animate-spin" />
+                              ) : (
+                                <Play />
+                              )}
+                              {chatMissing
+                                ? "用本地模板生成文字 Demo"
+                                : `生成文字 Demo（${textDemoTargets.length} 场待写）`}
+                            </Button>
+                          )}
+                          <Button
+                            variant={
+                              textDemoTargets.length > 0 ? "outline" : "default"
+                            }
+                            onClick={onPlayTextDemo}
+                            disabled={!playability.playable || !onPlayTextDemo}
+                          >
+                            试玩文字 Demo
+                          </Button>
+                        </div>
+                      </div>
+                    </section>
+                  )}
                   <SceneProductionQueue
                     projectPath={projectPath}
-                    plan={plan ?? {
-                      version: 1,
-                      prompt,
-                      synopsis: "",
-                      memory: { worldbook: "", glossary: {} },
-                      chapters: [],
-                      characters: [],
-                      scenePlans: [],
-                      branches: { entryScene: "", edges: [] },
-                      sceneDrafts: [],
-                      assetPlan: [],
-                      scenes: [],
-                      pipelineRuns: [],
-                    }}
+                    plan={
+                      plan ?? {
+                        version: 1,
+                        prompt,
+                        synopsis: "",
+                        memory: { worldbook: "", glossary: {} },
+                        chapters: [],
+                        characters: [],
+                        scenePlans: [],
+                        branches: { entryScene: "", edges: [] },
+                        sceneDrafts: [],
+                        assetPlan: [],
+                        scenes: [],
+                        pipelineRuns: [],
+                      }
+                    }
                     busy={blocked || busy}
                     selectedSceneId={selectedSceneId}
                     onSelectScene={(scene) => {
                       setSelectedSceneId(scene.id);
-                      previousFocusRef.current = document.activeElement as HTMLElement | null;
+                      previousFocusRef.current =
+                        document.activeElement as HTMLElement | null;
                       setSelectedStepId(null);
                     }}
                     onRunScene={runScene}
@@ -884,7 +970,9 @@ export function FlowBoardView({
               }
             }}
             className={`absolute inset-y-0 right-0 z-30 w-full max-w-[420px] border-l border-border bg-surface-container-lowest shadow-[-10px_0_30px_var(--shadow-soft)] ${
-              embedded ? "" : "xl:static xl:w-[380px] xl:shrink-0 xl:shadow-none"
+              embedded
+                ? ""
+                : "xl:static xl:w-[380px] xl:shrink-0 xl:shadow-none"
             }`}
           >
             <FlowStepInspector

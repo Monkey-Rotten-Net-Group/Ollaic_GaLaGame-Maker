@@ -282,6 +282,7 @@ pub fn run() {
             pipeline::commands::pipeline_start,
             pipeline::commands::pipeline_run_setup,
             pipeline::commands::pipeline_run_scene,
+            pipeline::commands::pipeline_run_text_scene,
             pipeline::commands::pipeline_approve_scene,
             pipeline::commands::pipeline_unlock_scene,
             pipeline::commands::pipeline_get_capabilities,
