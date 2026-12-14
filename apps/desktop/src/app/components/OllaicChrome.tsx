@@ -335,12 +335,12 @@ export function OllaicTopBar({
           </button>
         )}
 
-        {/* Primary CTA: [↑ 打包发布] */}
+        {/* Tool Action: [↑ 打包发布] */}
         {onPublish && (
           <button
             type="button"
             onClick={onPublish}
-            className="flex h-7 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-2xs transition-all hover:bg-primary/90 active:scale-95"
+            className="flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-surface-container-low px-2.5 text-xs font-medium text-foreground transition-all hover:bg-surface-container"
             aria-label="打包发布"
             title="打包发布 WebGAL 独立运行包"
           >

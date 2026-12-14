@@ -1,9 +1,9 @@
 import type { ComponentProps } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebGalNode } from '../../lib/webgal-types';
 import { ScriptCommandStream } from './ScriptCommandStream';
 
@@ -41,6 +41,50 @@ function renderStream(overrides: Partial<ComponentProps<typeof ScriptCommandStre
 function openingHeader() {
   return screen.getByText('序幕 · 开场').closest('.group')!;
 }
+
+describe('ScriptCommandStream reveal request', () => {
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
+  let scrollIntoView: ReturnType<typeof makeScrollIntoView>;
+
+  function makeScrollIntoView() {
+    return vi.fn((_options?: boolean | ScrollIntoViewOptions) => {});
+  }
+
+  beforeEach(() => {
+    scrollIntoView = makeScrollIntoView();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  afterEach(() => {
+    if (originalScrollIntoView) Element.prototype.scrollIntoView = originalScrollIntoView;
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+
+  it('scrolls the requested command into view once per request', async () => {
+    const { update } = renderStream({ selectedNode: nodes[2] });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    update({ revealRequest: { nodeId: 'next', token: 1 } });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(scrollIntoView.mock.instances[0]).toBe(document.querySelector('[data-node-id="next"]'));
+
+    update({ nodes: nodes.map((node) => ({ ...node })) });
+    await Promise.resolve();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    update({ revealRequest: { nodeId: 'next', token: 2 } });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+  });
+
+  it('reveals a continuation line the head card absorbed', async () => {
+    const { update } = renderStream({ selectedNode: nodes[3] });
+    update({ revealRequest: { nodeId: 'continuation', token: 1 } });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(scrollIntoView.mock.instances[0]).toBe(
+      document.querySelector('[data-node-id="continuation"]'),
+    );
+  });
+});
 
 describe('ScriptCommandStream compact view', () => {
   it('clears section collapse state when switching scenes', async () => {

@@ -48,6 +48,8 @@ interface ScriptCommandStreamProps {
   previewEntries?: NodeDiffEntry[];
   projectPath?: string;
   displayMode?: ScriptStreamDisplayMode;
+  /** One-shot request to scroll a command into view; a new token asks again. */
+  revealRequest?: { nodeId: string; token: number } | null;
 }
 
 // --- Sub-components for DnD and insert zones ---
@@ -706,6 +708,7 @@ function ScriptCommandCompactRow({
                       <button
                         type="button"
                         aria-pressed={selectedNodeId === lineNode.id}
+                        data-node-id={lineNode.id}
                         key={lineNode.id}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -876,8 +879,10 @@ export function ScriptCommandStream({
   previewEntries,
   projectPath,
   displayMode = 'stream',
+  revealRequest = null,
 }: ScriptCommandStreamProps) {
   const query = searchQuery?.trim().toLowerCase() ?? '';
+  const streamRef = useRef<HTMLElement>(null);
   const [showMachineComments, setShowMachineComments] = useState(false);
   const machineCommentCount = useMemo(() => nodes.filter(isMachineComment).length, [nodes]);
   const isCompact = displayMode === 'compact';
@@ -1090,8 +1095,23 @@ export function ScriptCommandStream({
     });
   }, [currentSceneName, selectedNodeId, selectedSectionId]);
 
+  // Bring a restored command on screen once per request. Re-renders from
+  // editing must not yank the author back, so only a new token reveals again.
+  const revealToken = revealRequest?.token ?? null;
+  useEffect(() => {
+    if (!revealRequest) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const row = streamRef.current?.querySelector(
+        `[data-node-id="${CSS.escape(revealRequest.nodeId)}"]`,
+      );
+      row?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealToken]);
+
   return (
-    <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
+    <section ref={streamRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
       <div className="pointer-events-none absolute inset-0 opacity-[0.03] ollaic-dot-grid" />
       {/* Sub-bar - Exactly 40px (h-10) aligned with DetailPanel and Agent headers */}
       <div className="relative z-10 flex h-10 shrink-0 items-center justify-between border-b border-border bg-surface-container-low/70 px-4 text-xs select-none">

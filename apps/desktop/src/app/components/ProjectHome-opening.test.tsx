@@ -81,7 +81,13 @@ describe.each(['card', 'folder'] as const)('ProjectHome pending %s opens', (entr
   });
 
   it('does not restore a permanently removed project after opening finishes', async () => {
-    localStorage.setItem('webgal-projects', JSON.stringify([projects[0], { ...projects[1], deleted: true }]));
+    // Two active projects keep the shelf cards visible; a lone active project
+    // is shown once, as the continue card, and has no card to act on.
+    const spare: Project = { ...projects[0], id: 'C', name: 'Project C', path: '/projects/C' };
+    localStorage.setItem(
+      'webgal-projects',
+      JSON.stringify([projects[0], spare, { ...projects[1], deleted: true }]),
+    );
     const finishOpening = await startOpening(entry);
     fireEvent.click(screen.getByRole('button', { name: /^回收站（/ }));
     fireEvent.click(record('B').getByRole('button', { name: '永久移除 Project B' }));
@@ -89,7 +95,7 @@ describe.each(['card', 'folder'] as const)('ProjectHome pending %s opens', (entr
     await finishOpening();
 
     expect(screen.getByText('Editor')).toBeInTheDocument();
-    expect(savedProjects().map((p) => p.id)).toEqual(['A']);
+    expect(savedProjects().map((p) => p.id)).toEqual(['A', 'C']);
     expect(localStorage.getItem('project-path-B')).toBeNull();
   });
 
