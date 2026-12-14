@@ -556,10 +556,11 @@ export function StoryEditor() {
   ]);
 
   const jumpToNode = useCallback(async (index: number) => {
-    if (dirtyRef.current && !await handleSave()) return;
+    const scriptChanging = dirtyRef.current;
+    if (scriptChanging && !await handleSave()) return;
     setPreviewLayout((prev) => (prev === 'hidden' ? preferredDockLayout : prev));
     setPreviewStarted(true);
-    runtimePreview.jump(currentSceneName, index + 1);
+    runtimePreview.jump(currentSceneName, index + 1, { scriptChanging });
   }, [dirtyRef, handleSave, preferredDockLayout, runtimePreview, currentSceneName]);
 
   // Guard navigation that would discard unsaved changes (back to home, window close)
@@ -821,6 +822,28 @@ export function StoryEditor() {
   const stableSwitchScene = useCallback((name: string) => {
     void handleSwitchSceneRef.current(name);
   }, []);
+
+  // Open a scene and start the preview at one node, after saving pending edits.
+  const playFromNode = useCallback(async (sceneFile: string, nodeIndex: number) => {
+    const scriptChanging = dirtyRef.current || sceneFile !== currentSceneName;
+    if (dirtyRef.current && !(await handleSave())) return;
+    if (sceneFile !== currentSceneName) await handleSwitchSceneRef.current(sceneFile);
+    setPreviewLayout((prev) => (prev === 'hidden' ? preferredDockLayout : prev));
+    setPreviewStarted(true);
+    runtimePreview.jump(sceneFile, nodeIndex + 1, { scriptChanging });
+  }, [currentSceneName, dirtyRef, handleSave, preferredDockLayout, runtimePreview]);
+
+  const playTextDemo = useCallback(() => {
+    const storyPlan = flow.plan;
+    const entryFile = storyPlan?.scenePlans.find(
+      (scene) => scene.id === storyPlan.branches.entryScene,
+    )?.file ?? storyPlan?.scenes[0];
+    if (!entryFile) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('view');
+    setSearchParams(next, { replace: true });
+    void playFromNode(entryFile, 0);
+  }, [flow.plan, playFromNode, searchParams, setSearchParams]);
 
   // ---------------------------------------------------------------------------
   // Create new scene
@@ -1208,11 +1231,14 @@ export function StoryEditor() {
     return prepareWorkflow(() => flow.runSetup(brief));
   };
   const runScene = (sceneId: string) => prepareWorkflow(() => flow.runScene(sceneId));
+  const runTextDemo = (useLocalFallback?: boolean) =>
+    prepareWorkflow(() => flow.runTextDemo(useLocalFallback));
   const workflowController = {
     ...flow,
     start: (stepIds: string[]) => prepareWorkflow(() => flow.start(stepIds)),
     runSetup,
     runScene,
+    runTextDemo,
     busy: flow.busy || workflowPreparing || workflowRefreshing,
   };
 
@@ -1420,6 +1446,7 @@ export function StoryEditor() {
                           controller={workflowController}
                           blocked={Boolean(editingAgentBlocked || workflowSyncRequired || (dirty && ['running', 'paused'].includes(flow.state.runStatus)))}
                           onClose={toggleWorkflowBoard}
+                          onPlayTextDemo={playTextDemo}
                           onOpenArtifact={(step, plan) => {
                             if (step.kind === 'character' || step.kind === 'asset') {
                               guardedNavigate(() => navigate(`/editor/${projectId}/assets${step.kind === 'character' ? '?tab=character' : ''}`));

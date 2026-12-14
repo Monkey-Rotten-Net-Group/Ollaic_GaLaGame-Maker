@@ -5,7 +5,7 @@ import {
   reduceFlowEvent,
 } from "../lib/flow-state";
 import { listAssets } from "../lib/assets-ipc";
-import type { AssetInventory } from "../lib/production-status";
+import { runLabel, type AssetInventory } from "../lib/production-status";
 import {
   assetQueueBindImportedAudio,
   assetQueueDeleteArtifact,
@@ -24,6 +24,7 @@ import {
   pipelineRetryStep,
   pipelineRunScene,
   pipelineRunSetup,
+  pipelineRunTextScene,
   pipelineSetRunPinned,
   pipelineSkipStep,
   pipelineStart,
@@ -37,7 +38,55 @@ import { isAssetQueueStep } from "../lib/pipeline-types";
 import type {
   AssetQueueState,
   PipelineEventRecord,
+  PipelineEvent,
+  RunState,
+  RunStatus,
 } from "../lib/pipeline-types";
+
+/** Run states that end a text demo batch, including a pause the author asked for. */
+const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "timeout",
+  "persistenceFailed",
+  "paused",
+]);
+
+const TERMINAL_EVENT_STATUS: Partial<Record<PipelineEvent["type"], RunStatus>> =
+  {
+    runCompleted: "completed",
+    runFailed: "failed",
+    runStopped: "cancelled",
+    runTimedOut: "timeout",
+    runPersistenceFailed: "persistenceFailed",
+    runPaused: "paused",
+  };
+
+/** Progress of the text demo batch: which scene is being written right now. */
+export interface TextDemoProgress {
+  total: number;
+  done: number;
+  sceneTitle: string;
+}
+
+interface TerminalWaiter {
+  runId: string;
+  finish: (status: RunStatus) => void;
+}
+
+function describeStoppedDemo(
+  sceneTitle: string,
+  status: RunStatus,
+  snapshot: RunState | null,
+): string {
+  const steps = snapshot?.steps ?? [];
+  const reason = steps.find((step) => step.error)?.error;
+  const state = runLabel(status, steps);
+  return reason
+    ? `文字 Demo 停在《${sceneTitle}》（${state}）：${reason}`
+    : `文字 Demo 停在《${sceneTitle}》（${state}）。`;
+}
 
 export function useFlowRunController(projectPath: string) {
   const [state, dispatch] = useReducer(
@@ -55,6 +104,7 @@ export function useFlowRunController(projectPath: string) {
   >({});
   const [assetInventory, setAssetInventory] = useState<AssetInventory>({});
   const [events, setEvents] = useState<PipelineEventRecord[]>([]);
+  const [textDemo, setTextDemo] = useState<TextDemoProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [detached, setDetached] = useState(false);
@@ -66,6 +116,7 @@ export function useFlowRunController(projectPath: string) {
   const assetQueueRequestRef = useRef(0);
   const subscriptionRef = useRef(0);
   const assetQueueStepIdsRef = useRef<Set<string>>(new Set());
+  const terminalWaitersRef = useRef<Set<TerminalWaiter>>(new Set());
   const assetQueueStep = state.steps.find(isAssetQueueStep) ?? null;
   assetQueueStepIdsRef.current = new Set(
     state.steps.filter(isAssetQueueStep).map((step) => step.id),
@@ -169,6 +220,12 @@ export function useFlowRunController(projectPath: string) {
         dispatch(event);
         setEvents((current) => [...current, { event, receivedAt: Date.now() }]);
         if (event.type === "runPersistenceFailed") setError(event.error);
+        const terminalStatus = TERMINAL_EVENT_STATUS[event.type];
+        if (terminalStatus) {
+          for (const waiter of terminalWaitersRef.current) {
+            if (waiter.runId === runId) waiter.finish(terminalStatus);
+          }
+        }
         if (event.type === "stepSucceeded" || event.type === "runCompleted")
           void Promise.all([refreshPlan(), refreshAssetInventory()]);
         if ("stepId" in event && assetQueueStepIdsRef.current.has(event.stepId))
@@ -195,6 +252,41 @@ export function useFlowRunController(projectPath: string) {
         current.length ? current : recordsFromSnapshot(snapshot),
       );
     },
+    [projectPath],
+  );
+
+  /**
+   * Resolve when a run leaves the running state. Events answer first; the poll
+   * covers a run that finished before the subscription was attached.
+   */
+  const waitForTerminal = useCallback(
+    (runId: string) =>
+      new Promise<RunStatus>((resolve) => {
+        let settled = false;
+        let waiter: TerminalWaiter;
+        const timer = window.setInterval(() => {
+          void pipelineGetState(runId, projectPath)
+            .then((snapshot) => {
+              if (snapshot && TERMINAL_RUN_STATUSES.has(snapshot.status)) {
+                waiter.finish(snapshot.status);
+              }
+            })
+            .catch(() => {
+              // A failed snapshot read is not terminal; the next poll retries.
+            });
+        }, 1000);
+        waiter = {
+          runId,
+          finish: (status) => {
+            if (settled) return;
+            settled = true;
+            window.clearInterval(timer);
+            terminalWaitersRef.current.delete(waiter);
+            resolve(status);
+          },
+        };
+        terminalWaitersRef.current.add(waiter);
+      }),
     [projectPath],
   );
 
@@ -254,6 +346,7 @@ export function useFlowRunController(projectPath: string) {
   useEffect(() => {
     setAssetQueue(null);
     void loadLatest();
+    const terminalWaiters = terminalWaitersRef.current;
     return () => {
       loadRequestRef.current += 1;
       planRequestRef.current += 1;
@@ -262,6 +355,10 @@ export function useFlowRunController(projectPath: string) {
       runIdRef.current = null;
       unlistenRef.current?.();
       unlistenRef.current = null;
+      for (const waiter of terminalWaiters) {
+        waiter.finish("cancelled");
+      }
+      terminalWaiters.clear();
     };
   }, [loadLatest]);
 
@@ -412,6 +509,86 @@ export function useFlowRunController(projectPath: string) {
       }
     },
     [busy, projectPath],
+  );
+
+  /**
+   * Write the scripts a playable text demo needs, one scene at a time: no asset
+   * requests, and never over a locked scene or a scene that already has a file.
+   */
+  const runTextDemo = useCallback(
+    async (useLocalFallback = allowLocalFallback) => {
+      if (busy) return false;
+      setBusy(true);
+      setError(null);
+      try {
+        const storyPlan = await pipelineGetPlan(projectPath);
+        planRequestRef.current += 1;
+        setPlan(storyPlan);
+        const written = new Set(storyPlan?.scenes ?? []);
+        const targets = (storyPlan?.scenePlans ?? []).filter(
+          (scene) =>
+            scene.approvalStatus !== "approved" && !written.has(scene.file),
+        );
+        if (targets.length === 0) {
+          setError("每一场都已有剧本或已锁定，没有需要补写的场次。");
+          return false;
+        }
+        for (const [index, scene] of targets.entries()) {
+          setTextDemo({
+            total: targets.length,
+            done: index,
+            sceneTitle: scene.title,
+          });
+          const runId = await pipelineRunTextScene(
+            projectPath,
+            scene.id,
+            useLocalFallback,
+          );
+          setEvents([]);
+          runIdRef.current = null;
+          subscriptionRef.current += 1;
+          unlistenRef.current?.();
+          unlistenRef.current = null;
+          dispatch({ type: "reset" });
+          setAssetQueue(null);
+          setDetached(false);
+          await subscribe(runId);
+          const status = await waitForTerminal(runId);
+          await Promise.all([
+            refresh(runId),
+            refreshPlan(),
+            refreshAssetInventory(),
+          ]);
+          if (status !== "completed") {
+            setError(
+              describeStoppedDemo(
+                scene.title,
+                status,
+                await pipelineGetState(runId, projectPath),
+              ),
+            );
+            return false;
+          }
+        }
+        return true;
+      } catch (err) {
+        setError(String(err));
+        return false;
+      } finally {
+        setTextDemo(null);
+        setBusy(false);
+      }
+    },
+    [
+      allowLocalFallback,
+      busy,
+      projectPath,
+      refresh,
+      refreshAssetInventory,
+      refreshPlan,
+      subscribe,
+      waitForTerminal,
+    ],
   );
 
   const unlockScene = useCallback(
@@ -580,6 +757,7 @@ export function useFlowRunController(projectPath: string) {
     importedAudioByDir,
     assetInventory,
     events,
+    textDemo,
     busy,
     loading,
     detached,
@@ -588,6 +766,7 @@ export function useFlowRunController(projectPath: string) {
     start,
     runSetup,
     runScene,
+    runTextDemo,
     approveScene,
     unlockScene,
     refreshPlan,

@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use tauri::Emitter;
 
-use crate::pipeline::dsl::{scene_recipe, selected_recipe, setup_recipe, FlowScope};
+use crate::pipeline::dsl::{
+    scene_recipe, selected_recipe, setup_recipe, text_scene_recipe, FlowRecipe,
+};
 use crate::pipeline::events::{EventSink, PipelineEvent};
 use crate::pipeline::project_state::record_run_summary;
 use crate::pipeline::recovery::{
@@ -209,7 +211,7 @@ pub async fn pipeline_run_setup(
         &app,
         project_path,
         Some(prompt),
-        FlowScope::Setup,
+        setup_recipe(),
         allow_local_fallback == Some(true),
     )
     .await
@@ -228,7 +230,27 @@ pub async fn pipeline_run_scene(
         &app,
         project_path,
         None,
-        FlowScope::Scene { scene_id },
+        scene_recipe(scene_id),
+        allow_local_fallback == Some(true),
+    )
+    .await
+}
+
+/// Produce one unlocked scene's script without requesting any asset.
+#[tauri::command]
+pub async fn pipeline_run_text_scene(
+    orchestrator: tauri::State<'_, Orchestrator>,
+    app: tauri::AppHandle,
+    project_path: String,
+    scene_id: String,
+    allow_local_fallback: Option<bool>,
+) -> Result<String, String> {
+    start_scoped_run(
+        &orchestrator,
+        &app,
+        project_path,
+        None,
+        text_scene_recipe(scene_id),
         allow_local_fallback == Some(true),
     )
     .await
@@ -239,7 +261,7 @@ async fn start_scoped_run(
     app: &tauri::AppHandle,
     project_path: String,
     prompt: Option<String>,
-    scope: FlowScope,
+    recipe: FlowRecipe,
     allow_local_fallback: bool,
 ) -> Result<String, String> {
     if !allow_local_fallback && !crate::ai::commands::has_agent_chat_config() {
@@ -256,11 +278,6 @@ async fn start_scoped_run(
                 .ok_or("StoryPlan is missing")?
                 .prompt
         }
-    };
-    let recipe = match scope {
-        FlowScope::Setup => setup_recipe(),
-        FlowScope::Scene { scene_id } => scene_recipe(scene_id),
-        FlowScope::Project => return Err("expected setup or scene scope".into()),
     };
     let run_id = new_run_id();
     let sink = make_sink(app);

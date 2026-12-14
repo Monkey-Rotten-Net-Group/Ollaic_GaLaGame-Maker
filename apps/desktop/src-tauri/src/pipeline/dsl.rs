@@ -265,6 +265,15 @@ pub fn scene_recipe(scene_id: impl Into<String>) -> FlowRecipe {
     recipe
 }
 
+/// A single scene without the asset queue: the script a text-only demo needs.
+pub fn text_scene_recipe(scene_id: impl Into<String>) -> FlowRecipe {
+    let mut recipe = scene_recipe(scene_id);
+    recipe
+        .steps
+        .retain(|step| step.executor != StepExecutor::AssetQueue);
+    recipe
+}
+
 /// Snapshot the user's production scope before creating any run or plan.
 /// Missing inputs are rejected rather than silently enabling an omitted step.
 pub fn selected_recipe(step_ids: Option<&[String]>) -> Result<FlowRecipe, String> {
@@ -326,7 +335,8 @@ impl std::error::Error for RecipeError {}
 #[cfg(test)]
 mod tests {
     use super::{
-        scene_recipe, selected_recipe, setup_recipe, FlowRecipe, FlowScope, StepDef, StepExecutor,
+        scene_recipe, selected_recipe, setup_recipe, text_scene_recipe, FlowRecipe, FlowScope,
+        StepDef, StepExecutor,
     };
 
     #[test]
@@ -395,5 +405,25 @@ mod tests {
         setup.validate().unwrap();
         assert!(setup.steps.iter().any(|step| step.id == "anchorPlan"));
         assert!(!setup.steps.iter().any(|step| step.id == "dialogist"));
+    }
+
+    #[test]
+    fn text_scene_recipe_drops_only_the_asset_queue() {
+        let recipe = text_scene_recipe("encounter");
+        recipe.validate().unwrap();
+        assert_eq!(
+            recipe
+                .steps
+                .iter()
+                .map(|step| step.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["dialogist", "assetPlan", "scene"]
+        );
+        assert_eq!(
+            recipe.scope,
+            FlowScope::Scene {
+                scene_id: "encounter".into()
+            }
+        );
     }
 }
