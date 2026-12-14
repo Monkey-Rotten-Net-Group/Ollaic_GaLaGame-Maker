@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { MessageCircle } from 'lucide-react';
 import type { WebGalNode } from '../lib/webgal-types';
 import { isMetadataComment } from '../lib/webgal-types';
 
@@ -74,14 +73,7 @@ export function PerformanceTimeline({
     return { markers: result, totalDuration: cursor || 1 };
   }, [nodes]);
 
-  if (markers.length === 0) {
-    return (
-      <div className="flex h-7 shrink-0 items-center border-t border-outline-variant/30 bg-surface-container-low px-4 text-[10px] text-muted-foreground">
-        <MessageCircle className="mr-1.5 h-3 w-3 opacity-40" />
-        暂无演出事件 — 添加背景/BGM/立绘指令后将自动显示时间线标记
-      </div>
-    );
-  }
+  if (markers.length === 0) return null;
 
   return (
     <div className="flex h-7 shrink-0 items-center gap-3 border-t border-outline-variant/30 bg-surface-container-low px-3">

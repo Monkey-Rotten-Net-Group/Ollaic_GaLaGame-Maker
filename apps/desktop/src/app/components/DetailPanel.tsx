@@ -17,7 +17,6 @@ import { figureFileTail, spritePrefix, resolveSpriteFile } from '../lib/figure-r
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
@@ -172,9 +171,6 @@ export function DetailPanel({
           <span className="text-xs font-semibold text-foreground truncate">
             指令编辑 · {commandLabels[node.type]}
           </span>
-          <span className="rounded bg-surface-container px-1.5 py-0.2 text-[10px] font-mono text-muted-foreground font-semibold shrink-0">
-            #{node.id}
-          </span>
         </div>
         <button
           type="button"
@@ -301,7 +297,6 @@ function renderTypeFields(
               value={node.content}
               onChange={(e) => onUpdate({ content: e.target.value })}
               className={`${inputClass} h-24 resize-none font-body-family`}
-              placeholder="输入对话内容..."
               aria-label="对话内容"
             />
           </div>
@@ -326,7 +321,6 @@ function renderTypeFields(
                 />
               )}
             </div>
-            <p className="text-[10px] text-muted-foreground mt-1">作为当前对白的 -voice 标记保存，不会新建独立音频指令</p>
           </div>
         </>
       );
@@ -340,7 +334,6 @@ function renderTypeFields(
               value={node.content}
               onChange={(e) => onUpdate({ content: e.target.value })}
               className={`${inputClass} h-24 resize-none font-body-family`}
-              placeholder="输入旁白文本..."
               aria-label="旁白内容"
             />
           </div>
@@ -365,7 +358,6 @@ function renderTypeFields(
                 />
               )}
             </div>
-            <p className="text-[10px] text-muted-foreground mt-1">作为当前旁白的 -voice 标记保存，不会新建独立音频指令</p>
           </div>
         </>
       );
@@ -374,7 +366,7 @@ function renderTypeFields(
       return (
         <div>
           <label className={`${labelClass} font-mono-family`}>
-            黑屏文字（每行用回车分隔）
+            黑屏文字
           </label>
           <textarea
             value={(node.introLines || []).join('\n')}
@@ -437,7 +429,6 @@ function renderTypeFields(
               清除
             </button>
           )}
-          <p className="text-[10px] text-muted-foreground mt-1">放在 game/background/ 目录下</p>
         </div>
       );
 
@@ -518,15 +509,13 @@ function renderTypeFields(
             onChange={(name) => onUpdate({ targetScene: name, content: name })}
           />
           <p className="text-[10px] text-muted-foreground mt-1">
-            {node.type === 'callScene' ? 'callScene 执行完后会返回当前场景' : 'changeScene 会永久切换'}
+            {node.type === 'callScene' ? '结束后返回当前场景' : '切换后不返回当前场景'}
           </p>
         </div>
       );
 
     case 'end':
-      return (
-        <p className="text-sm text-muted-foreground">结束当前场景，无需参数。</p>
-      );
+      return null;
 
     case 'bgm':
     case 'playEffect':
@@ -752,11 +741,6 @@ function renderTypeFields(
                 />
               )}
             </div>
-            <p className="text-[10px] text-muted-foreground mt-1">
-              {node.type === 'unlockCg'
-                ? 'WebGAL 会从 game/background/ 读取 CG 图片'
-                : 'WebGAL 会从 game/bgm/ 读取鉴赏音乐'}
-            </p>
           </div>
           <div>
             <label className={`${labelClass} font-mono-family`}>显示名称</label>
@@ -927,7 +911,6 @@ function CharacterFigurePicker({
               />
             )}
           </div>
-          <p className="text-[10px] text-muted-foreground mt-1">放在 game/figure/ 目录下</p>
         </div>
       )}
     </div>
@@ -1051,10 +1034,9 @@ function CharacterEmotionDialog({
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl p-0 overflow-hidden">
+        <DialogContent aria-describedby={undefined} className="max-w-2xl p-0 overflow-hidden">
           <DialogHeader className="px-5 pt-5 pb-3 border-b border-border">
             <DialogTitle className="text-base font-display-family">选择立绘 - {character.name}</DialogTitle>
-            <DialogDescription className="text-xs">点击表情卡片后会写入对应立绘文件名。</DialogDescription>
           </DialogHeader>
           <div className="px-5 py-3 border-b border-border">
             <div className="relative">
@@ -1259,12 +1241,6 @@ function ChoiceEditor({ node, onUpdate, scenes = [], sceneHeaders = {} }: {
             />
           </div>
         ))}
-
-        {choices.length === 0 && (
-          <div className="text-center py-4 text-muted-foreground text-xs">
-            点击上方添加选项分支
-          </div>
-        )}
       </div>
     </div>
   );

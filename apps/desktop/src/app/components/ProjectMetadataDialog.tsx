@@ -97,14 +97,11 @@ export function ProjectMetadataDialog({
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-3xl rounded-2xl border border-border bg-card shadow-2xl">
+      <div className="max-h-[calc(100vh-2rem)] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <div>
-            <h2 className="text-lg font-display-family">项目元信息与导出</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              为《{projectName}》维护简介、版本与导出说明。导出结果会包含标准 WebGAL 目录和元信息文件。
-            </p>
-          </div>
+          <h2 className="truncate text-lg font-display-family" title={projectName}>
+            项目元信息与导出 · {projectName}
+          </h2>
           <button
             onClick={onClose}
             className="rounded-md p-2 hover:bg-secondary/50 transition-colors"
@@ -122,7 +119,7 @@ export function ProjectMetadataDialog({
                 onChange={(e) => update({ description: e.target.value })}
                 rows={4}
                 className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm leading-relaxed"
-                placeholder="填写作品简介，用于项目卡片与导出交付说明。"
+                aria-label="项目简介"
               />
             </Field>
 
@@ -132,7 +129,7 @@ export function ProjectMetadataDialog({
                 onChange={(e) => update({ synopsis: e.target.value })}
                 rows={6}
                 className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm leading-relaxed"
-                placeholder="记录创作设定、剧情概览或对 AI 很重要的世界观摘要。"
+                aria-label="剧情摘要"
               />
             </Field>
 
@@ -142,7 +139,8 @@ export function ProjectMetadataDialog({
                 value={metadata.coverPath}
                 onChange={(e) => update({ coverPath: e.target.value })}
                 className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
-                placeholder="可选，留空表示暂不指定"
+                aria-label="封面路径"
+                placeholder="可选"
               />
             </Field>
           </div>
@@ -154,19 +152,19 @@ export function ProjectMetadataDialog({
                 value={metadata.version}
                 onChange={(e) => update({ version: e.target.value })}
                 className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
+                aria-label="版本号"
                 placeholder="0.1.0"
               />
             </Field>
 
-            <Field label="标签">
+            <Field label="标签（英文逗号分隔）">
               <input
                 type="text"
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
                 className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
-                placeholder="悬疑, 校园, 多分支"
+                aria-label="标签（英文逗号分隔）"
               />
-              <div className="mt-1 text-xs text-muted-foreground">使用英文逗号分隔。</div>
             </Field>
 
             <Field label="更新日志">
@@ -175,7 +173,7 @@ export function ProjectMetadataDialog({
                 onChange={(e) => update({ releaseNotes: e.target.value })}
                 rows={6}
                 className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm leading-relaxed"
-                placeholder="记录本次导出交付的改动摘要。"
+                aria-label="更新日志"
               />
             </Field>
 
@@ -185,8 +183,8 @@ export function ProjectMetadataDialog({
                   type="text"
                   value={outputDir}
                   onChange={(e) => setOutputDir(e.target.value)}
-                  className="flex-1 rounded-md border border-border bg-input-background px-3 py-2 text-sm"
-                  placeholder="请选择导出目录"
+                  className="min-w-0 flex-1 rounded-md border border-border bg-input-background px-3 py-2 text-sm"
+                  aria-label="导出目录"
                 />
                 <button
                   onClick={handlePickOutputDir}
@@ -215,28 +213,23 @@ export function ProjectMetadataDialog({
           </div>
         )}
 
-        <div className="flex items-center justify-between border-t border-border px-5 py-4">
-          <div className="text-xs text-muted-foreground">
-            导出时会生成 `game/` 与 `project-metadata.json`，方便测试交付或未来平台接入。
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => void onSave(normalizedMetadata)}
-              disabled={saving || exporting}
-              className="rounded-md bg-secondary px-4 py-2 text-sm hover:bg-secondary/70 transition-colors disabled:opacity-50 flex items-center gap-2"
-            >
-              <Save className="w-3.5 h-3.5" />
-              {saving ? '保存中…' : '保存元信息'}
-            </button>
-            <button
-              onClick={() => void onExport(normalizedMetadata, outputDir, asZip)}
-              disabled={saving || exporting || !outputDir.trim()}
-              className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 transition-all disabled:opacity-50 flex items-center gap-2"
-            >
-              <Package className="w-3.5 h-3.5" />
-              {exporting ? '导出中…' : '导出项目'}
-            </button>
-          </div>
+        <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-4">
+          <button
+            onClick={() => void onSave(normalizedMetadata)}
+            disabled={saving || exporting}
+            className="rounded-md bg-secondary px-4 py-2 text-sm hover:bg-secondary/70 transition-colors disabled:opacity-50 flex items-center gap-2"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? '保存中…' : '保存元信息'}
+          </button>
+          <button
+            onClick={() => void onExport(normalizedMetadata, outputDir, asZip)}
+            disabled={saving || exporting || !outputDir.trim()}
+            className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 transition-all disabled:opacity-50 flex items-center gap-2"
+          >
+            <Package className="w-3.5 h-3.5" />
+            {exporting ? '导出中…' : '导出项目'}
+          </button>
         </div>
       </div>
     </div>

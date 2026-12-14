@@ -7,7 +7,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
 } from './ui/dialog';
 
 interface Props {
@@ -121,12 +120,9 @@ export function AssetPickerButton({ projectPath, category, currentValue, onSelec
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl p-0 overflow-hidden">
+        <DialogContent aria-describedby={undefined} className="max-w-2xl p-0 overflow-hidden">
           <DialogHeader className="px-5 pt-5 pb-3 border-b border-border">
             <DialogTitle className="text-base font-display-family">{titleForCategory(category)}</DialogTitle>
-            <DialogDescription className="text-xs">
-              选择后仍会写入原始文件名，显示名称只用于编辑器。
-            </DialogDescription>
           </DialogHeader>
 
           <div className="px-5 py-3 border-b border-border">

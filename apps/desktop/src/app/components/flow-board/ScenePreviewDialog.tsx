@@ -139,11 +139,6 @@ function ScenePreviewDialogContent({
               </Button>
             </div>
 
-            <p className="mt-2.5 leading-relaxed text-muted-foreground">
-              已根据前序路径边缘的 effects
-              自动推接入场状态。您可以在右侧试玩过程中自由调整，实时检验高好感度/低好感度分支与立绘演出效果。
-            </p>
-
             <div className="mt-4 space-y-3">
               {Object.keys(variables).length === 0 ? (
                 <div className="rounded-lg border border-border/80 bg-surface-container-low p-3 text-center text-muted-foreground">

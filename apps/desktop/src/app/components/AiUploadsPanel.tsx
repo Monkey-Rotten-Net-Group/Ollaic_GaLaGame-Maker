@@ -107,8 +107,7 @@ export function AiUploadsButton({
             {busy ? '上传中...' : '上传新文件'}
           </button>
           <p className="text-[10px] leading-relaxed text-muted-foreground">
-            仅支持文本类文件（{AI_UPLOAD_EXTENSIONS.slice(0, 6).join(' / ')} 等），单个不超过 2 MB。
-            上传后会附加到本条消息，发送即随消息一起交给 AI；不会写入可运行的项目文件。
+            仅限文本文件，每个不超过 2 MB。附件将随消息发送给 AI。
           </p>
 
           {error && (
@@ -125,66 +124,59 @@ export function AiUploadsButton({
             </div>
           )}
 
-          {uploads.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">还没有上传过参考资料。</p>
-          ) : (
-            <>
-              <p className="text-[10px] text-muted-foreground">
-                此前上传的文件（点勾选附加到本条消息）：
-              </p>
-              <ul className="max-h-52 space-y-1 overflow-y-auto">
-                {uploads.map((upload) => {
-                  const attached = attachedIds.includes(upload.id);
-                  return (
-                    <li key={upload.id} className="rounded-md border border-border bg-input-background">
-                      <div className="flex items-center gap-1 px-1.5 py-1.5">
-                        <button
-                          type="button"
-                          onClick={() => (attached ? onDetach(upload.id) : onAttach(upload.id))}
-                          disabled={disabled}
-                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors disabled:opacity-40 ${
-                            attached
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-border text-transparent hover:border-primary/60'
-                          }`}
-                          aria-label={attached ? `取消附加 ${upload.name}` : `附加 ${upload.name}`}
-                          title={attached ? '取消附加' : '附加到本条消息'}
-                        >
-                          <Check className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { void inspect(upload.id); }}
-                          className="min-w-0 flex-1 text-left"
-                          title={`${upload.name} · ${upload.lineCount} 行 · ${formatUploadSize(upload.size)}`}
-                        >
-                          <span className="block truncate text-[11px] text-foreground">{upload.name}</span>
-                          <span className="block font-mono-family text-[10px] text-muted-foreground">
-                            {upload.lineCount} 行 · {formatUploadSize(upload.size)}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { void remove(upload.id); }}
-                          disabled={disabled}
-                          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
-                          aria-label={`删除参考文件 ${upload.name}`}
-                          title="从项目中删除"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      {previewId === upload.id && (
-                        <pre className="max-h-40 overflow-auto border-t border-border px-2 py-1.5 font-mono-family text-[10px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
-                          {preview?.text || '（无法预览内容）'}
-                          {preview?.truncated ? `\n… 共 ${preview.totalLines} 行，仅显示前 ${preview.toLine} 行` : ''}
-                        </pre>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
+          {uploads.length > 0 && (
+            <ul className="max-h-52 space-y-1 overflow-y-auto">
+              {uploads.map((upload) => {
+                const attached = attachedIds.includes(upload.id);
+                return (
+                  <li key={upload.id} className="rounded-md border border-border bg-input-background">
+                    <div className="flex items-center gap-1 px-1.5 py-1.5">
+                      <button
+                        type="button"
+                        onClick={() => (attached ? onDetach(upload.id) : onAttach(upload.id))}
+                        disabled={disabled}
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors disabled:opacity-40 ${
+                          attached
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border text-transparent hover:border-primary/60'
+                        }`}
+                        aria-label={attached ? `取消附加 ${upload.name}` : `附加 ${upload.name}`}
+                        title={attached ? '取消附加' : '附加到本条消息'}
+                      >
+                        <Check className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { void inspect(upload.id); }}
+                        className="min-w-0 flex-1 text-left"
+                        title={`${upload.name} · ${upload.lineCount} 行 · ${formatUploadSize(upload.size)}`}
+                      >
+                        <span className="block truncate text-[11px] text-foreground">{upload.name}</span>
+                        <span className="block font-mono-family text-[10px] text-muted-foreground">
+                          {upload.lineCount} 行 · {formatUploadSize(upload.size)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { void remove(upload.id); }}
+                        disabled={disabled}
+                        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+                        aria-label={`删除参考文件 ${upload.name}`}
+                        title="从项目中删除"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {previewId === upload.id && (
+                      <pre className="max-h-40 overflow-auto border-t border-border px-2 py-1.5 font-mono-family text-[10px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
+                        {preview?.text || '（无法预览内容）'}
+                        {preview?.truncated ? `\n… 共 ${preview.totalLines} 行，仅显示前 ${preview.toLine} 行` : ''}
+                      </pre>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
       </PopoverContent>

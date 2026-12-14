@@ -78,7 +78,6 @@ export function ProjectMemoryPage() {
   }, [projectPath, load]);
 
   const entries = memoryEntries(memory);
-  const activeCount = entries.filter((entry) => entry.enabled).length;
   const visible = entries.filter((entry) =>
     (category === 'all' || entry.category === category)
     && (source === 'all' || entry.source === source)
@@ -137,10 +136,7 @@ export function ProjectMemoryPage() {
           <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
             <div className="flex min-w-0 items-center gap-3">
               <Brain className="size-6 shrink-0 text-primary" />
-              <div>
-                <h1 className="text-xl font-semibold">项目记忆</h1>
-                <p className="mt-1 text-xs text-muted-foreground">{entries.length} 条记忆 · {activeCount} 条启用</p>
-              </div>
+              <h1 className="text-xl font-semibold">项目记忆</h1>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <button type="button" className="ollaic-icon-button" aria-label="返回编辑器" title="返回编辑器" onClick={() => navigate(`/editor/${projectId}`)}><ArrowLeft className="size-4" /></button>
@@ -175,9 +171,7 @@ export function ProjectMemoryPage() {
               {error && <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><span className="min-w-0 break-words">{error}</span><button type="button" className="ollaic-command" disabled={busy || loading} onClick={() => { void load(); }}>重新加载</button></div>}
               {loading ? <div role="status" className="flex items-center justify-center gap-2 py-20 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />读取记忆中...</div> : loaded && visible.length === 0 ? (
                 <div className="flex flex-col items-center py-20 text-center">
-                  <Brain className="mb-4 size-9 text-muted-foreground/50" />
                   <p className="text-sm text-muted-foreground">{entries.length ? '没有匹配的记忆' : '暂无项目记忆'}</p>
-                  {!entries.length && <button type="button" className="ollaic-command mt-4" disabled={!canEdit} onClick={() => openEditor('new')}><Plus className="size-4" />新增记忆</button>}
                 </div>
               ) : (
                 <ul aria-label="项目记忆列表" className="divide-y divide-border">

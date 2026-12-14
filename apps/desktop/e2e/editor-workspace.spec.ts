@@ -255,7 +255,10 @@ test('production ownership survives Agent switches and reloads scenes before edi
   await page.getByRole('button', { name: '收起 Agent 面板' }).click();
   await page.getByRole('button', { name: '展开 Agent 面板' }).click();
   await expect(page.getByLabel('AI 创作输入')).toBeDisabled();
-  await page.getByLabel('工作流状态与规划卡').getByRole('button', { name: '停止', exact: true }).click();
+  await page
+    .getByRole('group', { name: '工作流操作' })
+    .getByRole('button', { name: '停止', exact: true })
+    .click();
   await expect(page.getByTestId('flow-run-status')).toContainText('已停止');
   await expect(page.getByLabel('AI 创作输入')).toBeEnabled();
   await page.getByRole('navigation', { name: '工作区视图切换' }).getByRole('button', { name: '剧本编辑', exact: true }).click();
@@ -268,7 +271,10 @@ test('restored unsaved drafts cannot autosave over production output', async ({ 
     { id: 'unsaved', type: 'dialogue', character: '林夏', content: '保留我没有保存的草稿。', flags: [] },
   ])));
   await openFlowBoard(page, { width: 1440, height: 900 });
-  await page.getByLabel('工作流状态与规划卡').getByRole('button', { name: '停止', exact: true }).click();
+  await page
+    .getByRole('group', { name: '工作流操作' })
+    .getByRole('button', { name: '停止', exact: true })
+    .click();
   await expect(page.getByRole('alert')).toContainText('生产结果与未保存的编辑同时存在');
   await page.clock.fastForward(4000);
   expect(await page.evaluate(() => (window as unknown as { __flowCalls: { command: string }[] }).__flowCalls.filter((call) => call.command === 'save_scene'))).toHaveLength(0);
@@ -344,7 +350,7 @@ test('Agent keeps user prompts clean and applies updated scope across retries an
   const agentPanel = page.getByRole('complementary', { name: 'Agent 面板' });
   const scopeTrigger = agentPanel.getByLabel('切换上下文关联范围');
   await expect(scopeTrigger).toContainText('场景 (第一章)');
-  await expect(agentPanel.getByText('场景级')).toBeVisible();
+  await expect(scopeTrigger).toHaveAccessibleDescription('场景 (第一章)');
 
   await agentPanel.getByLabel('AI 创作输入').fill('1');
   await agentPanel.getByLabel('AI 创作输入').press('Enter');
@@ -359,7 +365,7 @@ test('Agent keeps user prompts clean and applies updated scope across retries an
   await scopeTrigger.click();
   await page.getByRole('menuitem', { name: /全剧范围/ }).click();
   await expect(scopeTrigger).toContainText('全剧范围');
-  await expect(agentPanel.getByText('全剧级')).toBeVisible();
+  await expect(scopeTrigger).toHaveAccessibleDescription('全剧范围');
 
   await agentPanel.getByRole('button', { name: '重试' }).click();
   await expect(agentPanel.locator('[data-message-role="assistant"]').last()).toContainText('已按新范围处理。');
@@ -376,10 +382,10 @@ test('Agent keeps user prompts clean and applies updated scope across retries an
 
   await page.getByRole('button', { name: /从这里开始我们的故事/ }).click();
   await expect(scopeTrigger).toContainText('Line 01 [林夏 对白]');
-  await expect(agentPanel.getByText('行级聚焦')).toBeVisible();
+  await expect(scopeTrigger).toHaveAccessibleDescription('Line 01 [林夏 对白]');
 
   await scopeTrigger.click();
   await page.getByRole('menuitem', { name: /清除选中行/ }).click();
   await expect(scopeTrigger).toContainText('场景 (第一章)');
-  await expect(agentPanel.getByText('场景级')).toBeVisible();
+  await expect(scopeTrigger).toHaveAccessibleDescription('场景 (第一章)');
 });

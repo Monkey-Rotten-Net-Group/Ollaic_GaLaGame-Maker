@@ -1341,7 +1341,7 @@ export function StoryEditor() {
           openWorkflowBoard();
           aiAgent.recordWorkflowTurn(
             trimmed,
-            '已在主舞台展开当前故事企划的工作流看板。如需更新企划，可输入：`/workflow <新创意或修改意见>`。',
+            '已打开工作流看板。',
           );
         } else {
           aiAgent.recordWorkflowTurn(
@@ -1389,7 +1389,7 @@ export function StoryEditor() {
         const count = flow.plan?.scenePlans?.length ?? 0;
         aiAgent.recordWorkflowTurn(
           trimmed,
-          `**当前故事企划**：\n\n${synopsis}\n\n- 包含分场：${count} 场\n- 可点击下方卡片中的【看板】按钮在主舞台查看完整分场队列与素材。`,
+          `**当前故事企划**：\n\n${synopsis}\n\n- 包含分场：${count} 场`,
         );
       }
       return;
@@ -1484,7 +1484,7 @@ export function StoryEditor() {
           )}
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              {workflowOwnsProject && <div role="status" className="shrink-0 border-b border-primary/15 bg-primary/5 px-4 py-2 text-xs text-muted-foreground">{workflowSyncRequired ? '请先处理上方提示，再继续编辑。' : workflowRefreshing ? '正在同步生产结果…' : 'Workflow 正在管理项目，脚本暂时只读。停止生产后可继续编辑。'}</div>}
+              {workflowOwnsProject && <div role="status" className="shrink-0 border-b border-primary/15 bg-primary/5 px-4 py-2 text-xs text-muted-foreground">{workflowSyncRequired ? '请先处理上方提示，再继续编辑。' : workflowRefreshing ? '正在同步生产结果…' : '工作流运行期间剧本只读，停止后可编辑。'}</div>}
               <div className={`editor-stage editor-stage-${previewLayout}`}>
                 <div className={`relative min-h-0 min-w-0 flex-1 flex-col ${previewLayout === 'large' ? 'hidden' : 'flex'}`}>
                   <div className={`min-h-0 flex-1 flex-col ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`} ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}>
@@ -1584,27 +1584,15 @@ export function StoryEditor() {
                   />
                 )}
               </div>
-              <footer className="flex h-7 shrink-0 items-center gap-2.5 border-t border-border px-4 text-[10.5px] text-muted-foreground bg-surface-container-lowest/90 select-none">
-                <span className="font-semibold text-foreground/80">{currentSceneName}</span>
-                <span className="opacity-40">•</span>
-                <span className="font-mono">{nodes.length} 条指令</span>
-                <span className="opacity-40">•</span>
-                <span>{scriptSource.length.toLocaleString()} 字</span>
-                <span className="hidden sm:inline opacity-40">•</span>
-                <span className="hidden sm:inline">约 {Math.max(1, Math.ceil(scriptSource.length / 380))} 分钟阅读</span>
-                {selectedNode && (
-                  <>
-                    <span className="hidden md:inline opacity-40">•</span>
-                    <span className="hidden md:inline font-medium text-primary truncate max-w-xs">
-                      当前选中: 第 {selectedNodeIndex + 1} 条
-                      {selectedNode.character ? ` (${selectedNode.character})` : ` (${selectedNode.type})`}
-                    </span>
-                  </>
-                )}
-                <span className="ml-auto flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-wider opacity-60">
-                  WebGAL Engine
-                </span>
-              </footer>
+              {viewMode !== 'worldline' && viewMode !== 'workflow' && previewLayout !== 'large' && (
+                <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-border px-4 text-xs text-muted-foreground">
+                  {!showScript && <span>{nodes.length} 条指令</span>}
+                  <span>{scriptSource.length.toLocaleString()} 字</span>
+                  {!showScript && selectedNodeIndex >= 0 && (
+                    <span className="ml-auto text-primary">第 {selectedNodeIndex + 1} 条</span>
+                  )}
+                </footer>
+              )}
             </div>
             <aside aria-label="Agent 面板" className={`editor-agent-dock ${agentDock.agentDockVisible ? '' : 'hidden'}`}>
               {/* Clear any previous panel lock; only edit-specific content is inert. */}

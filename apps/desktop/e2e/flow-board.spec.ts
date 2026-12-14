@@ -4,12 +4,21 @@ import { openFlowBoard } from './fixtures/editor';
 test('production checklist opens results, logs, dependency forms and editors', async ({ page }, testInfo) => {
   await openFlowBoard(page, { width: 1440, height: 900 });
   await page.screenshot({ path: testInfo.outputPath('production-desktop.png') });
-  await expect(page.getByRole('region', { name: '故事概览' }).getByText('共同创作让两位主角重新理解彼此。')).toBeVisible();
+  const overview = page.getByLabel('故事概览', { exact: true });
+  await expect(overview).toBeVisible();
+  const synopsis = overview.getByText('共同创作让两位主角重新理解彼此。');
+  if (!(await synopsis.isVisible())) await overview.locator('summary').click();
+  await expect(synopsis).toBeVisible();
   await expect(page.locator('.react-flow')).toHaveCount(0);
   await expect(page.getByRole('region', { name: '生产事件账本' })).toHaveCount(0);
-  await page.getByRole('button', { name: '运行日志' }).click();
-  await expect(page.getByRole('region', { name: '生产事件账本' })).toBeVisible();
-  await page.getByRole('button', { name: '运行日志' }).click();
+  const logToggle = page.getByRole('button', { name: '运行日志' });
+  await logToggle.click();
+  const ledger = page.getByRole('region', { name: '生产事件账本' });
+  await expect(ledger).toBeVisible();
+  const eventCount = await ledger.getByRole('listitem').count();
+  expect(eventCount).toBeGreaterThan(0);
+  await expect(logToggle).toContainText(`${eventCount} 条`);
+  await logToggle.click();
 
   await page.getByRole('button', { name: '查看故事规划' }).click();
   await expect(page.getByRole('tab', { name: '输出' })).toHaveAttribute('data-state', 'active');

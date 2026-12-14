@@ -7,7 +7,6 @@ import {
   ExternalLink,
   Plus,
   Trash2,
-  Users,
   X,
   Image as ImageIcon,
   Palette,
@@ -884,24 +883,21 @@ export function CharacterPanel({
 
   return (
     <div className={`${containerClass} ollaic-blueprint bg-surface-container-lowest`}>
-      <div className="h-12 border-b border-border bg-surface-container-lowest px-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="ollaic-chamfer-tr p-2 rounded bg-primary/15 border border-primary/30">
-            <Users className="w-4 h-4 text-primary" />
-          </div>
-          <div>
-            <h3 className="text-xs uppercase tracking-widest text-primary font-bold">角色空间</h3>
-            <div className="text-[10px] text-muted-foreground">Character node matrix</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-1">
+      {(!embedded || onClose) && (
+        <div className="flex h-12 items-center justify-between border-b border-border px-4">
+          <h3 className="text-sm font-semibold">人物立绘</h3>
           {onClose && (
-            <button onClick={onClose} className="p-1.5 rounded-md hover:bg-secondary/50 transition-colors">
-              <X className="w-4 h-4 text-muted-foreground" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭人物立绘"
+              className="rounded-md p-1.5 hover:bg-secondary/50"
+            >
+              <X className="size-4" />
             </button>
           )}
         </div>
-      </div>
+      )}
 
       {error && (
         <div className="mx-4 mt-3 px-3 py-2 rounded-md bg-destructive/10 border border-destructive/20 text-xs text-destructive flex items-center gap-2">
@@ -938,8 +934,7 @@ export function CharacterPanel({
             <div className="flex-1 overflow-y-auto p-2 space-y-2">
               {filtered.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center gap-2 text-muted-foreground text-xs text-center">
-                  <Users className="w-8 h-8 opacity-40" />
-                  暂无人物
+                  {query.trim() ? '没有匹配的人物' : '暂无人物'}
                 </div>
               ) : filtered.map((ch, index) => {
                 const active = ch.id === selectedId;
@@ -1014,47 +1009,11 @@ export function CharacterPanel({
           </aside>
 
           <main className="relative flex-1 min-w-0 overflow-y-auto">
-            {selected && (
-              <div className="pointer-events-none absolute inset-0 -z-10 flex items-center justify-center overflow-hidden opacity-40">
-                <div className="relative h-[78%] w-full max-w-2xl rounded-t-[220px] border border-dashed border-primary/30 bg-primary/5">
-                  <svg className="mx-auto h-full max-h-[620px] fill-none stroke-primary/45" strokeWidth="0.5" viewBox="0 0 400 600" aria-hidden="true">
-                    <path d="M200,50 C150,50 120,100 120,150 C120,200 150,250 200,250 C250,250 280,200 280,150 C280,100 250,50 200,50 Z" />
-                    <path d="M120,250 C80,250 50,400 50,600 L350,600 C350,400 320,250 280,250" />
-                    <line strokeDasharray="2,2" x1="50" x2="350" y1="300" y2="300" />
-                    <line strokeDasharray="2,2" x1="50" x2="350" y1="450" y2="450" />
-                    <line strokeDasharray="2,2" x1="200" x2="200" y1="50" y2="600" />
-                  </svg>
-                  <div className="absolute bottom-1/4 left-0 border-l-2 border-primary pl-2 text-primary">
-                    <div className="text-[10px] uppercase opacity-70">Node ID</div>
-                    <div className="text-xs font-semibold">{selected.id}</div>
-                  </div>
-                </div>
-              </div>
-            )}
-            {!selected ? (
-              <div className="h-full flex flex-col items-center justify-center gap-3 text-muted-foreground">
-                <Users className="w-12 h-12 opacity-40" />
-                <button
-                  onClick={handleCreate}
-                  className="px-3 py-1.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors text-xs flex items-center gap-1"
-                >
-                  <Plus className="w-3 h-3" />
-                  新建人物
-                </button>
-              </div>
-            ) : mode === 'info' ? (
+            {!selected ? null : mode === 'info' ? (
               <div className="relative z-10 p-4 space-y-4 max-w-5xl">
                 <section className="ollaic-panel p-4">
-                  <div className="mb-4 pb-3 border-b border-border">
-                    <h4 className="text-xs uppercase tracking-wide text-muted-foreground font-mono-family">基本信息</h4>
-                    <p className="mt-1 text-[10px] text-muted-foreground">
-                      以下字段会构成 AI 角色上下文，影响立绘生成与剧本辅助；关键词同时用于人物搜索。
-                    </p>
-                  </div>
-
                   {/* 身份标识 */}
                   <div className="mb-5">
-                    <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground/60">身份标识</div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
                         <label className={labelClass}>姓名 *</label>
@@ -1062,7 +1021,7 @@ export function CharacterPanel({
                           value={selected.name}
                           onChange={(e) => patchCharacter(selected.id, { name: e.target.value })}
                           className={`${inputClass} ${!selected.name.trim() ? 'border-destructive/50' : ''}`}
-                          placeholder="角色姓名（用于脚本对话标识）"
+                          aria-label="姓名"
                         />
                       </div>
                       <div>
@@ -1073,7 +1032,7 @@ export function CharacterPanel({
                             aliases: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
                           })}
                           className={inputClass}
-                          placeholder="昵称、称号，逗号分隔；用于人物搜索"
+                          placeholder="英文逗号分隔"
                         />
                       </div>
                       <div>
@@ -1115,7 +1074,7 @@ export function CharacterPanel({
                             value={selected.voiceTimbre || ''}
                             onChange={(e) => patchCharacter(selected.id, { voiceTimbre: e.target.value })}
                             className={`${inputClass} mt-2`}
-                            placeholder="手填音色 ID，如 longxiaochun_v3"
+                            placeholder="例：longxiaochun_v3"
                           />
                         )}
                       </div>
@@ -1124,7 +1083,7 @@ export function CharacterPanel({
 
                   {/* 形象设定 */}
                   <div className="mb-5">
-                    <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground/60">形象设定 · 立绘生成输入</div>
+                    <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground/60">形象设定</div>
                     <div className="space-y-3">
                       <div>
                         <label className={labelClass}>外观设定</label>
@@ -1132,7 +1091,7 @@ export function CharacterPanel({
                           value={selected.description}
                           onChange={(e) => patchCharacter(selected.id, { description: e.target.value })}
                           className={`${inputClass} h-24 resize-none`}
-                          placeholder="只写可画出来的内容：发型、瞳色、服装、体型、配饰、标志物。不要写背景故事。"
+                          placeholder="发型、瞳色、服装、体型与配饰"
                         />
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1163,7 +1122,7 @@ export function CharacterPanel({
                             keywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
                           })}
                           className={inputClass}
-                          placeholder="例：学生, 傲娇, 学生会；逗号分隔，兼作搜索标签"
+                          placeholder="英文逗号分隔"
                         />
                       </div>
                     </div>
@@ -1179,7 +1138,7 @@ export function CharacterPanel({
                           value={selected.dialogueStyle}
                           onChange={(e) => patchCharacter(selected.id, { dialogueStyle: e.target.value })}
                           className={`${inputClass} h-16 resize-none`}
-                          placeholder="例：句子短，少用感叹号；紧张时回避称呼对方名字。供文本生成参考，不影响立绘外观。"
+                          placeholder="例：常用短句，很少用感叹号"
                         />
                       </div>
                       <div>
@@ -1205,12 +1164,11 @@ export function CharacterPanel({
 
                 <section className="ollaic-panel p-4">
                   <label className={labelClass}>内部备注</label>
-                  <p className="mb-2 text-[10px] text-muted-foreground">制作备注、待办、设定来源；不参与立绘或配音生成。</p>
                   <textarea
                     value={selected.notes}
                     onChange={(e) => patchCharacter(selected.id, { notes: e.target.value })}
                     className={`${inputClass} h-20 resize-none`}
-                    placeholder="仅用于内部记录"
+                    aria-label="内部备注"
                   />
                 </section>
               </div>
@@ -1249,7 +1207,8 @@ export function CharacterPanel({
                           value={referenceSprite?.prompt || ''}
                           onChange={(e) => setReferencePrompt(selected.id, e.target.value)}
                           className={`${inputClass} h-28 resize-none font-mono-family`}
-                          placeholder={'左区：角色正脸特写，面部占满左区，五官、发型、配饰清晰，无身体入镜、无遮挡变形；右区：标准角色设定三视图，横向依次排列侧视图、正视图、背视图，从头到脚完整无遮挡、高度统一；核心约束：特写与三视图为同一角色，五官、服装、配饰、体态完全一致；中性表情，眼神平静，自然站立，双手自然下垂，空手无手持物；浅灰色纯净背景，角色无阴影，无畸变，平视视角，超高清；严禁出现无关文字；\n银发齐刘海，红色瞳孔，白色水手服校服，左侧蝴蝶结发饰，纤细体型'}
+                          aria-label="设定图提示词（三视图）"
+                          placeholder="外观、服饰与姿态"
                         />
                       </div>
                       <div>
@@ -1319,39 +1278,39 @@ export function CharacterPanel({
                     </div>
                   </div>
 
-                  {/* 主体候选 — 历次生成的主体图，点选其一为当前主体 */}
-                  <div className="mt-4 border-t border-border/60 pt-3">
-                    <div className="mb-2 flex items-center justify-between">
-                      <label className={labelClass}>主体候选</label>
-                      <span className="text-[10px] text-muted-foreground">{mainCandidates.length} 张 · 点选设为当前主体</span>
-                    </div>
-                    {mainCandidates.length === 0 ? (
-                      <div className="rounded-md border border-dashed border-border p-3 text-[11px] text-muted-foreground">
-                        还没有主体候选。点击上方「生成主体设定图」后，生成的主体图会作为候选出现在这里。
-                      </div>
-                    ) : (
+                  {mainCandidates.length > 0 && (
+                    <div className="mt-4 border-t border-border/60 pt-3">
+                      <h4 className={labelClass}>主体候选</h4>
                       <div className="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-8 gap-2">
                         {mainCandidates.map((candidate) => {
                           const isCurrent = figureFileTail(referenceSprite?.file || '') === figureFileTail(candidate.name);
                           return (
                             <div
                               key={candidate.path}
-                              onClick={() => setMainFromCandidate(candidate)}
                               className={`group relative aspect-[3/4] rounded-md border overflow-hidden bg-secondary/20 cursor-pointer transition-all ${
                                 isCurrent ? 'border-primary ring-2 ring-primary' : 'border-border hover:border-primary/40'
                               }`}
                             >
-                              <img src={convertFileSrc(candidate.path)} alt="" className="w-full h-full object-cover object-top" />
+                              <button
+                                type="button"
+                                className="h-full w-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+                                onClick={() => setMainFromCandidate(candidate)}
+                                aria-label={`设为主体：${candidate.name}`}
+                                aria-pressed={isCurrent}
+                                title="设为主体"
+                              >
+                                <img src={convertFileSrc(candidate.path)} alt="" className="h-full w-full object-cover object-top" />
+                              </button>
                               {isCurrent && (
-                                <div className="absolute left-1 top-1 rounded bg-primary px-1 py-0.5 text-[9px] font-semibold text-primary-foreground">
+                                <div className="pointer-events-none absolute left-1 top-1 rounded bg-primary px-1 py-0.5 text-[9px] font-semibold text-primary-foreground">
                                   当前主体
                                 </div>
                               )}
                               <button
                                 type="button"
-                                onClick={(e) => { e.stopPropagation(); removeMainCandidate(candidate); }}
+                                onClick={() => removeMainCandidate(candidate)}
                                 disabled={mainCandidateDeleting === candidate.name}
-                                className="absolute right-1 top-1 p-1 rounded bg-background/80 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-50"
+                                className="absolute right-1 top-1 p-1 rounded bg-background/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity disabled:opacity-50"
                                 aria-label="删除候选"
                               >
                                 {mainCandidateDeleting === candidate.name
@@ -1362,8 +1321,8 @@ export function CharacterPanel({
                           );
                         })}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </section>
 
                 {/* 区域2：表情变体 — 醒目情绪标签 + 各自提示词 */}
@@ -1454,7 +1413,7 @@ export function CharacterPanel({
                   )}
 
                   {variantSprites.length === 0 ? (
-                    <div className="text-xs text-muted-foreground border border-dashed border-border rounded-md p-3">还没有表情变体。点击「添加变体」选择情绪或建议姿态。</div>
+                    <div className="text-xs text-muted-foreground border border-dashed border-border rounded-md p-3">暂无表情变体</div>
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2">
                       {variantSprites.map(({ sprite, index }) => {
@@ -1557,16 +1516,16 @@ export function CharacterPanel({
                                   onBlur={() => setExpandedPromptIndex(null)}
                                   autoFocus
                                   className="w-full h-14 resize-none text-[10px] font-mono-family bg-input-background border border-border rounded px-2 py-1"
-                                  placeholder="提示词（如：微笑表情，嘴角上扬，眼睛微眯…）"
+                                  placeholder="表情与姿态"
                                 />
                               ) : (
                                 <button
                                   type="button"
                                   onClick={() => setExpandedPromptIndex(index)}
                                   className="w-full text-left text-[10px] text-muted-foreground hover:text-foreground bg-input-background/60 border border-border rounded px-2 py-1 line-clamp-1 transition-colors"
-                                  title={sprite.prompt || '点击添加提示词'}
+                                  title={sprite.prompt || '添加提示词'}
                                 >
-                                  {sprite.prompt?.trim() || <span className="text-muted-foreground/60">点击添加提示词</span>}
+                                  {sprite.prompt?.trim() || <span className="text-muted-foreground/60">添加提示词</span>}
                                 </button>
                               )}
                               <button
@@ -1595,10 +1554,7 @@ export function CharacterPanel({
                     onClick={() => setFigureLibraryOpen((v) => !v)}
                     className="w-full flex items-center justify-between text-left"
                   >
-                    <div>
-                      <h4 className="text-xs uppercase tracking-wide text-muted-foreground font-mono-family">立绘素材库</h4>
-                      <p className="mt-0.5 text-[10px] text-muted-foreground/70">表情变体与上传的备用图；主体图在上方独立管理。</p>
-                    </div>
+                    <h4 className="text-xs uppercase tracking-wide text-muted-foreground font-mono-family">立绘素材库</h4>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       {figureAssets.length} 个
                       <ChevronDown className={`w-4 h-4 transition-transform ${figureLibraryOpen ? 'rotate-180' : ''}`} />
@@ -1625,7 +1581,7 @@ export function CharacterPanel({
                         </div>
                       ) : figureAssets.length === 0 ? (
                         <div className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
-                          还没有立绘素材，上传后的图片会出现在这里。
+                          暂无立绘素材
                         </div>
                       ) : (
                         <div className="grid grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2">
@@ -1672,7 +1628,7 @@ export function CharacterPanel({
                   {usageOpen && (
                     <div className="mt-3 space-y-2">
                       {spriteUsages.length === 0 ? (
-                        <div className="text-xs text-muted-foreground border border-dashed border-border rounded-md p-3">未在剧本中找到该角色立绘引用。</div>
+                        <div className="text-xs text-muted-foreground border border-dashed border-border rounded-md p-3">暂无引用</div>
                       ) : spriteUsages.map((usage, index) => (
                         <button
                           key={`${usage.assetName}-${usage.sceneFile}-${usage.lineNumber}-${index}`}
@@ -1950,16 +1906,12 @@ function SpriteAiGenerateDialog({
         </div>
 
         <div className="max-h-[calc(86vh-120px)] overflow-y-auto p-4 space-y-4">
-          <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-            {loadingConfig
-              ? '正在读取图片 AI 配置...'
-              : config
-                ? `使用配置：${config.provider} / ${effectiveModel || '未填写模型'}`
-                : '未读取到配置'}
-          </div>
-
+          {loadingConfig && <p role="status">正在读取图片 AI 配置…</p>}
+          {!loadingConfig && !config && !error && <p role="alert">未读取到图片 AI 配置</p>}
           <div>
-            <label className="mb-1.5 block text-xs uppercase tracking-wide text-muted-foreground">生成模型</label>
+            <label className="mb-1.5 block text-xs tracking-wide text-muted-foreground">
+              生成模型{config?.provider && ` · ${config.provider}`}
+            </label>
             {configuredModels.length > 1 ? (
               <select
                 value={effectiveModel}
@@ -1980,16 +1932,10 @@ function SpriteAiGenerateDialog({
             )}
           </div>
 
-          {isBatch ? (
-            <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-              将使用 {variantCount} 个表情变体各自填写的提示词批量生成；缺少提示词的变体会自动跳过。
-            </div>
-          ) : (
-            <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-              {generation.target.kind === 'reference'
-                ? '将使用主体区域的"设定图提示词（三视图）"生成。'
-                : '将使用该表情变体卡片中填写的提示词生成。'}
-            </div>
+          {isBatch && (
+            <p className="text-xs text-muted-foreground">
+              共 {variantCount} 个变体，跳过缺少提示词的变体。
+            </p>
           )}
 
           {error && (

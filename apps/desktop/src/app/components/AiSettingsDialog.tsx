@@ -322,8 +322,7 @@ export function AiSettingsDialog({ open, onClose, onSaved }: Props) {
               )}
 
               {activeTab === 'image' && (
-                <ProviderConfigPanel
-                  title="图片生成配置"
+                <ConfigFields
                   config={imageConfig}
                   options={catalog.image}
                   onUpdate={updateImage}
@@ -334,8 +333,7 @@ export function AiSettingsDialog({ open, onClose, onSaved }: Props) {
               )}
 
               {activeTab === 'tts' && (
-                <ProviderConfigPanel
-                  title="音频 / TTS 配置"
+                <ConfigFields
                   config={ttsConfig}
                   options={catalog.tts}
                   onUpdate={updateTts}
@@ -414,37 +412,6 @@ type FetchState =
   | { status: 'loading'; identity: DiscoveryIdentity }
   | { status: 'done' | 'error'; identity: DiscoveryIdentity; message: string };
 
-export function ProviderConfigPanel({
-  title,
-  config,
-  options,
-  onUpdate,
-  onProviderChange,
-}: {
-  title: string;
-  config: AiProviderConfig;
-  options: ProviderOption[];
-  onUpdate: (patch: Partial<AiProviderConfig>) => void;
-  onProviderChange: (value: string) => void;
-}) {
-  return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-border bg-secondary/20 p-3">
-        <div>
-          <div className="text-sm font-medium">{title}</div>
-        </div>
-      </div>
-
-      <ConfigFields
-        config={config}
-        options={options}
-        onProviderChange={onProviderChange}
-        onUpdate={onUpdate}
-      />
-    </div>
-  );
-}
-
 export function ConfigFields({
   config,
   options,
@@ -500,7 +467,7 @@ export function ConfigFields({
             status: 'done',
             identity,
             message: models.length
-              ? `已获取 ${models.length} 个对话模型，点击下方候选即可加入模型池`
+              ? `已获取 ${models.length} 个对话模型`
               : '接口未返回对话模型',
           });
         } catch (err) {
@@ -524,13 +491,6 @@ export function ConfigFields({
       models: modelPool.includes(model) ? modelPool : [...modelPool, model],
     });
   };
-  const apiKeyHint =
-    provider && !provider.requiresApiKey
-      ? '该供应商通常不需要 Key，可留空'
-      : '存储在本地配置文件中';
-  const baseUrlHint = provider?.needsBaseUrl
-    ? '必填，该供应商没有内置地址'
-    : '留空使用供应商默认地址';
   return (
     <div className="space-y-4">
       <Field label="供应商">
@@ -548,7 +508,7 @@ export function ConfigFields({
         </select>
       </Field>
 
-      <Field label="模型" hint="从已添加的模型中切换当前使用项，也可以输入自定义模型名称。">
+      <Field label="模型">
         <ModelPoolPicker
           value={activeModel}
           models={modelPool}
@@ -560,9 +520,10 @@ export function ConfigFields({
         />
       </Field>
 
-      <Field label="API Key" hint={apiKeyHint}>
+      <Field label={provider?.requiresApiKey === false ? 'API Key（可选）' : 'API Key'}>
         <input
           type="password"
+          aria-label="API Key"
           value={config.api_key}
           onChange={(e) => onUpdate({ api_key: e.target.value })}
           placeholder="sk-..."
@@ -570,9 +531,11 @@ export function ConfigFields({
         />
       </Field>
 
-      <Field label="Base URL" hint={baseUrlHint}>
+      <Field label={provider?.needsBaseUrl ? 'Base URL（必填）' : 'Base URL（可选）'}>
         <input
           type="text"
+          aria-label="Base URL"
+          aria-required={provider?.needsBaseUrl}
           value={config.base_url}
           onChange={(e) => onUpdate({ base_url: e.target.value })}
           placeholder={provider?.baseUrlPlaceholder ?? '(默认)'}
@@ -583,7 +546,7 @@ export function ConfigFields({
       {allowToolToggle && config.provider === 'custom' && (
         <Field
           label="工具调用"
-          hint="允许编辑助手调用读写场景、管理角色与检索素材等工具。若所连模型不支持 tools 参数可关闭。"
+          hint="模型不支持 tools 参数时请关闭。"
         >
           <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer select-none">
             <input
@@ -805,12 +768,7 @@ export function ConnectionPanel({
   return (
     <div className="rounded-lg border border-border bg-secondary/20 p-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-sm font-medium">连接验证</div>
-          <div className="text-xs text-muted-foreground mt-1">
-            使用当前未保存或已修改的聊天配置发起一次真实试连。
-          </div>
-        </div>
+        <div className="text-sm">测试成功后自动保存聊天配置</div>
         <button
           onClick={onVerify}
           disabled={verifying}
@@ -832,7 +790,7 @@ export function ConnectionPanel({
           </div>
           {verifiedSaved && (
             <div className="mt-1 text-xs text-emerald-700/80 dark:text-emerald-300/80">
-              已自动保存这份聊天配置，可直接关闭对话框。
+              聊天配置已保存
             </div>
           )}
         </div>
@@ -862,9 +820,11 @@ export function LogsPanel({
             <List className="h-4 w-4" />
             AI 调用日志
           </div>
-          <div className="mt-1 truncate text-xs text-muted-foreground">
-            {logPath || '读取最近的验证与对话调用记录。'}
-          </div>
+          {logPath && (
+            <div className="mt-1 truncate text-xs text-muted-foreground" title={logPath}>
+              {logPath}
+            </div>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button
@@ -891,11 +851,11 @@ export function LogsPanel({
             <AiLogRow key={`${entry.timestampMs}-${index}`} entry={entry} />
           ))}
         </div>
-      ) : (
-        <div className="mt-3 rounded-md border border-border bg-background/40 px-3 py-2 text-xs text-muted-foreground">
-          {logsLoading ? '正在读取日志…' : '暂无已加载日志。'}
+      ) : logsLoading || logPath ? (
+        <div className="mt-3 text-xs text-muted-foreground">
+          {logsLoading ? '正在读取日志…' : '暂无调用记录'}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

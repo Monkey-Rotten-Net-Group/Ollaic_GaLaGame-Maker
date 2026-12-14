@@ -108,12 +108,7 @@ export function SnapshotManagerDialog({
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
       <div className="flex max-h-[86vh] w-full max-w-4xl flex-col rounded-lg border border-border bg-card shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <div>
-            <h2 className="text-lg font-display-family">历史版本</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              创建、查看和回滚项目快照。回滚会替换游戏目录、项目元信息和编辑器状态。
-            </p>
-          </div>
+          <h2 className="text-lg font-display-family">历史版本</h2>
           <button
             onClick={onClose}
             className="rounded-md p-2 hover:bg-secondary/50 transition-colors"
@@ -123,8 +118,8 @@ export function SnapshotManagerDialog({
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] gap-0 overflow-hidden">
-          <div className="min-h-0 overflow-y-auto p-5">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5">
             <div className="mb-4 grid gap-2 lg:grid-cols-[minmax(0,1fr)_160px_auto_auto]">
               <input
                 value={label}
@@ -242,7 +237,7 @@ export function SnapshotManagerDialog({
 
             {snapshots.length === 0 ? (
               <div className="flex h-64 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground">
-                当前项目还没有快照。
+                暂无快照
               </div>
             ) : filteredSnapshots.length === 0 ? (
               <div className="flex h-64 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground">
@@ -281,15 +276,10 @@ export function SnapshotManagerDialog({
             )}
           </div>
 
-          <aside className="border-l border-border bg-secondary/20 p-5">
-            {selected ? (
+          {selected && (
+            <aside className="w-[280px] shrink-0 overflow-y-auto border-l border-border bg-secondary/20 p-5">
               <div className="space-y-4 text-sm">
-                <div>
-                  <div className="text-xs uppercase tracking-widest text-muted-foreground font-mono-family">
-                    已选快照
-                  </div>
-                  <div className="mt-1 break-words text-base font-medium">{selected.label}</div>
-                </div>
+                <h3 className="break-words text-base font-medium">{selected.label}</h3>
                 <SnapshotDetail label="创建时间" value={formatTime(selected.createdAt)} />
                 <SnapshotDetail label="类型" value={formatSnapshotKind(selected.kind)} />
                 {selected.description && <SnapshotDetail label="说明" value={selected.description} />}
@@ -297,14 +287,9 @@ export function SnapshotManagerDialog({
                 <SnapshotDetail label="元信息" value={selected.metadataIncluded === true ? '包含' : selected.metadataIncluded === false ? '不包含' : '旧快照未记录'} />
                 <SnapshotDetail label="编辑器状态" value={selected.includesEditorState ? '包含' : '未记录或不包含'} />
                 <SnapshotDetail label="ID" value={selected.id} mono />
-                <div className="rounded-md border border-border bg-background/50 p-3 text-xs leading-5 text-muted-foreground">
-                  回滚会先自动创建 before-restore 备份，然后恢复此快照里的 game、项目元信息和编辑器状态。
-                </div>
               </div>
-            ) : (
-              <div className="text-sm text-muted-foreground">选择一个快照查看详情。</div>
-            )}
-          </aside>
+            </aside>
+          )}
         </div>
       </div>
     </div>
