@@ -125,7 +125,7 @@ describe('AI pending preview isolation', () => {
     await act(async () => { await result.current.sendPrompt('继续完善当前场景'); });
 
     expect(aiChatTurn).not.toHaveBeenCalled();
-    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages).toHaveLength(0);
     expect(result.current.error?.message).toContain('当前场景仍在加载');
     expect(result.current.busy).toBe(false);
   });

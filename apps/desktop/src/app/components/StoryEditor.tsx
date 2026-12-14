@@ -26,6 +26,7 @@ import { listCharacters, listCharacterNames } from '../lib/character-ipc';
 import type { Character } from '../lib/character-types';
 import { characterColor } from '../lib/character-editing';
 import { useAiAgent } from '../hooks/useAiAgent';
+import { useAgentDock } from '../hooks/useAgentDock';
 import { listAssets, syncSceneVoiceCards } from '../lib/assets-ipc';
 import {
   ensureSceneCard,
@@ -73,7 +74,6 @@ export function StoryEditor() {
   const requestedScene = searchParams.get('scene');
   const requestedSceneName = requestedScene || 'start.txt';
   const viewMode = searchParams.get('view');
-  const [agentOpen, setAgentOpen] = useState(true);
   const [previewLayout, setPreviewLayout] = useState<PreviewLayout>('hidden');
   const [preferredDockLayout, setPreferredDockLayout] = useState<'split' | 'float'>('split');
   const [previewStarted, setPreviewStarted] = useState(false);
@@ -228,6 +228,14 @@ export function StoryEditor() {
   const [commandSearchQuery, setCommandSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [sceneDocumentReady, setSceneDocumentReady] = useState(true);
+  // The node details and the workflow inspector share the right sidebar with the agent.
+  const [flowInspectorOpen, setFlowInspectorOpen] = useState(false);
+  const nodePanelOpen = Boolean(selectedNode) && !showScript && viewMode !== 'workflow' && viewMode !== 'worldline';
+  const claimSidebar = useCallback(() => setSelectedNode(null), [setSelectedNode]);
+  const agentDock = useAgentDock({
+    sidePanelOpen: flowInspectorOpen || nodePanelOpen,
+    onClaimSidebar: claimSidebar,
+  });
   const runtimePreview = useRuntimePreview(projectPath, scriptSource, previewStarted);
 
   const selectedNodeIndex = useMemo(() => {
@@ -1420,9 +1428,9 @@ export function StoryEditor() {
           onAutoSaveChange={setAutoSaveEnabled}
           onPublish={handleExportProject}
           onSettings={() => setAppSettingsOpen(true)}
-          agentOpen={agentOpen}
+          agentOpen={agentDock.agentDockVisible}
           agentBusy={aiAgent.busy}
-          onToggleAgent={() => setAgentOpen((v) => !v)}
+          onToggleAgent={agentDock.toggleAgent}
         />
 
         <main className="ollaic-workspace flex min-w-0 flex-col">
@@ -1486,6 +1494,8 @@ export function StoryEditor() {
                             void playFromNode(sceneFile, nodeIndex);
                           }}
                           onEditSceneLine={editSceneLine}
+                          onInspectorOpenChange={setFlowInspectorOpen}
+                          claimSidebarToken={agentDock.claimSidebarToken}
                           onOpenArtifact={(step, plan) => {
                             if (step.kind === 'character' || step.kind === 'asset') {
                               guardedNavigate(() => navigate(`/editor/${projectId}/assets${step.kind === 'character' ? '?tab=character' : ''}`));
@@ -1552,7 +1562,7 @@ export function StoryEditor() {
                 </span>
               </footer>
             </div>
-            <aside aria-label="Agent 面板" className={`editor-agent-dock ${agentOpen ? '' : 'hidden'}`}>
+            <aside aria-label="Agent 面板" className={`editor-agent-dock ${agentDock.agentDockVisible ? '' : 'hidden'}`}>
               {/* Clear any previous panel lock; only edit-specific content is inert. */}
               <div
                 className="flex min-h-0 flex-1 flex-col"
@@ -1568,23 +1578,11 @@ export function StoryEditor() {
                   selectedNode={selectedNode}
                   selectedNodeIndex={selectedNodeIndex}
                   onClearContext={() => setSelectedNode(null)}
-                  onClose={() => setAgentOpen(false)}
-                  onToggleWorkflowBoard={toggleWorkflowBoard}
+                  onClose={agentDock.closeAgent}
+                  pinned={agentDock.pinned}
+                  onTogglePinned={agentDock.togglePinned}
                   onInsertSnippet={handleInsertAiSnippet}
                   onDiffSnippet={handleDiffAiSnippet}
-                  workflowController={workflowController}
-                  onOpenWorkflowBoard={openWorkflowBoard}
-                  onPreviewScene={(sceneId) => {
-                    const matchedScene = flow.plan?.scenePlans?.find((scene) => scene.id === sceneId)?.file || projectInfo?.scenes.find(
-                      (s) => s === sceneId || s === `${sceneId}.txt` || sceneHeaders[s]?.outline === sceneId,
-                    ) || sceneId;
-                    if (projectInfo?.scenes.includes(matchedScene)) {
-                      stableSwitchScene(matchedScene);
-                    }
-                    if (previewLayout === 'hidden') {
-                      changePreviewLayout(preferredDockLayout);
-                    }
-                  }}
                   onOpenSettings={() => setAiSettingsOpen(true)}
                   onOpenMemory={() => guardedNavigate(() => navigate(`/editor/${projectId}/memory`))}
                   onSend={handleAiSend}

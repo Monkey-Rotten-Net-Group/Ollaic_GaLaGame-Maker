@@ -64,6 +64,10 @@ export interface FlowBoardProps {
     nodeIndex: number,
     text: string,
   ) => Promise<void>;
+  /** Reports whether the node inspector is showing, for single-sidebar layouts. */
+  onInspectorOpenChange?: (open: boolean) => void;
+  /** Increments when another panel claims the only right sidebar. */
+  claimSidebarToken?: number;
 }
 
 function formatElapsed(milliseconds: number) {
@@ -107,6 +111,8 @@ export function FlowBoardView({
   onPlayTextDemo,
   onPlayFromLine,
   onEditSceneLine,
+  onInspectorOpenChange,
+  claimSidebarToken = 0,
   controller,
   onClose,
   embedded = false,
@@ -229,6 +235,23 @@ export function FlowBoardView({
       : (state.steps.find((step) => step.id === selectedStepId) ?? null);
 
   const inspectorOpen = Boolean(selectedStep || selectedScene);
+
+  useEffect(() => {
+    onInspectorOpenChange?.(inspectorOpen);
+  }, [inspectorOpen, onInspectorOpenChange]);
+
+  useEffect(
+    () => () => {
+      onInspectorOpenChange?.(false);
+    },
+    [onInspectorOpenChange],
+  );
+
+  useEffect(() => {
+    if (claimSidebarToken === 0) return;
+    setSelectedStepId(null);
+    setSelectedSceneId(null);
+  }, [claimSidebarToken]);
 
   useEffect(() => {
     const modal = Boolean(inspectorOpen && (embedded || !wideInspector));

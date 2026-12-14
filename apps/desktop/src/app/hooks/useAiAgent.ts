@@ -84,6 +84,7 @@ import type { WebGalNode } from '../lib/webgal-types';
 import {
   buildLocalSessionDigest,
   isSessionDigest,
+  LEGACY_GREETING_ID,
   useChatSession,
   type AssistantStep,
   type ChatAttachment,
@@ -152,12 +153,6 @@ interface AiAgentTrace {
   assetCount?: number;
   context?: ContextTrace;
 }
-
-export const INITIAL_AI_MESSAGE: ChatMessage = {
-  id: '1',
-  role: 'assistant',
-  content: '你好，我是故事编辑助手。你可以告诉我想续写剧情、调整对白、删除片段，或一起讨论场景节奏和人物表现。我可以查阅其他场景、素材库和角色设定，并跨场景/角色提出修改。',
-};
 
 interface UseAiAgentParams {
   projectId?: string;
@@ -281,15 +276,13 @@ export function partitionHistoryForBudget(
   digestOverride?: SessionDigest | null,
   scopeContext?: AiEditScopeContext,
 ): HistoryBudgetPartition {
-  const meaningful = allMessages.filter((message) => message.id !== INITIAL_AI_MESSAGE.id);
+  const meaningful = allMessages.filter((message) => message.id !== LEGACY_GREETING_ID);
   const buildCandidateTrace = (
     retainedMeaningful: ChatMessage[],
     candidateDigest: SessionDigest | null,
   ): { retainedMessages: ChatMessage[]; trace: ContextTrace } => {
     const retainedIds = new Set(retainedMeaningful.map((message) => message.id));
-    const retainedMessages = allMessages.filter(
-      (message) => message.id === INITIAL_AI_MESSAGE.id || retainedIds.has(message.id),
-    );
+    const retainedMessages = allMessages.filter((message) => retainedIds.has(message.id));
     const requestMessages: AiChatMessage[] = [
       { role: 'system', content: system },
       ...buildConversationMessages(retainedMessages, candidateDigest),
@@ -490,7 +483,7 @@ export function useAiAgent(params: UseAiAgentParams) {
     deleteSession,
     renameSession,
     ensureTitleFromFirstMessage,
-  } = useChatSession(identity, INITIAL_AI_MESSAGE);
+  } = useChatSession(identity);
   const [input, setInput] = useProjectAiState(projectKey, 'input', '');
   const [busy, setBusy] = useProjectAiState(projectKey, 'busy', false);
   const [committing, setCommitting] = useProjectAiState(projectKey, 'committing', false);
@@ -925,7 +918,7 @@ export function useAiAgent(params: UseAiAgentParams) {
       { role: 'user', content: formatUserTurnContent(historyMessages, currentSceneName, text, scopeContext) },
     ];
     trace.context = buildContextTrace(convo, toolDefs(), contextBudget);
-    const meaningfulHistory = historyMessages.filter((m) => m.id !== INITIAL_AI_MESSAGE.id);
+    const meaningfulHistory = historyMessages.filter((m) => m.id !== LEGACY_GREETING_ID);
     if (trace.context.overBudget && meaningfulHistory.length > 0) {
       const fitted = partitionHistoryForBudget(
         historyMessages,
@@ -1230,7 +1223,7 @@ export function useAiAgent(params: UseAiAgentParams) {
       { role: 'user', content: formatUserTurnContent(historyMessages, currentSceneName, text, scopeContext) },
     ];
     trace.context = buildContextTrace(convo, [], contextBudget);
-    const meaningfulHistory = historyMessages.filter((m) => m.id !== INITIAL_AI_MESSAGE.id);
+    const meaningfulHistory = historyMessages.filter((m) => m.id !== LEGACY_GREETING_ID);
     if (trace.context.overBudget && meaningfulHistory.length > 0) {
       const fitted = partitionHistoryForBudget(
         historyMessages,
@@ -1375,7 +1368,7 @@ export function useAiAgent(params: UseAiAgentParams) {
     capability: ProviderCapability,
     scopeContext?: AiEditScopeContext,
   ): Promise<{ digest: SessionDigest; compactedIds: Set<string>; retainedMessages: ChatMessage[] } | null> => {
-    const meaningful = messages.filter((message) => message.id !== INITIAL_AI_MESSAGE.id);
+    const meaningful = messages.filter((message) => message.id !== LEGACY_GREETING_ID);
     if (meaningful.length === 0) return null;
     const budget = contextBudgetForCapability(capability);
     const currentMemory = projectPath ? await readProjectMemory(projectPath).catch(() => memory) : memory;

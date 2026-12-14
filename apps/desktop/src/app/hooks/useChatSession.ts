@@ -93,6 +93,12 @@ interface PersistedChatSession {
 const MAX_PERSISTED_MESSAGES = 200;
 const RECENT_MESSAGES_AFTER_COMPACTION = 24;
 const DEFAULT_TITLE = '新对话';
+/**
+ * Id of the assistant greeting earlier versions prepended to every session.
+ * Sessions persisted by those versions still carry it; it is dropped on read
+ * so the panel opens with the author's own conversation only.
+ */
+export const LEGACY_GREETING_ID = '1';
 
 function indexKey(projectId: string | undefined): string {
   return `ai-sessions-${projectId ?? 'demo'}`;
@@ -126,7 +132,7 @@ function digestText(message: ChatMessage): string {
 }
 
 export function buildLocalSessionDigest(previous: SessionDigest | null, messages: ChatMessage[]): SessionDigest {
-  const meaningful = messages.filter((message) => message.id !== '1' && message.content.trim());
+  const meaningful = messages.filter((message) => message.id !== LEGACY_GREETING_ID && message.content.trim());
   const users = meaningful.filter((message) => message.role === 'user');
   const assistants = meaningful.filter((message) => message.role === 'assistant');
   const decisions = assistants.slice(-8).map(digestText).filter(Boolean);
@@ -219,16 +225,15 @@ function migrateLegacy(projectId: string | undefined): SessionIndex | null {
 function loadSessionMessages(
   projectId: string | undefined,
   sessionId: string,
-  initialMessage: ChatMessage,
 ): ChatMessage[] {
   try {
     const raw = localStorage.getItem(sessionKey(projectId, sessionId));
-    if (!raw) return [initialMessage];
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as Partial<PersistedChatSession> | null;
     const persisted = Array.isArray(parsed?.messages) ? parsed.messages : [];
-    return [initialMessage, ...trimMessages(persisted)];
+    return trimMessages(persisted).filter((message) => message.id !== LEGACY_GREETING_ID);
   } catch {
-    return [initialMessage];
+    return [];
   }
 }
 
@@ -247,7 +252,7 @@ function loadSessionDigest(projectId: string | undefined, sessionId: string): Se
  * Sessions are shared across scenes; the active scene is conveyed separately
  * via the system prompt, not by switching sessions.
  */
-export function useChatSession(projectId: string | undefined, initialMessage: ChatMessage) {
+export function useChatSession(projectId: string | undefined) {
   const projectKey = `chat:${projectId ?? 'demo'}`;
   // Resolve / bootstrap the session index for this project.
   const [index, setIndex] = useProjectAiState<SessionIndex>(projectKey, 'index', () => {
@@ -260,7 +265,7 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
   });
 
   const [messages, setMessagesState] = useProjectAiState<ChatMessage[]>(projectKey, 'messages', () =>
-    loadSessionMessages(projectId, index.activeId, initialMessage),
+    loadSessionMessages(projectId, index.activeId),
   );
   const [digest, setDigestState] = useProjectAiState<SessionDigest | null>(projectKey, 'digest', () =>
     loadSessionDigest(projectId, index.activeId),
@@ -272,8 +277,7 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
   digestRef.current = digest;
 
   const persistMessages = useCallback((sessionId: string, next: ChatMessage[]): ChatMessage[] => {
-    const greeting = next.filter((m) => m.id === initialMessage.id);
-    const all = next.filter((m) => m.id !== initialMessage.id);
+    const all = next.filter((m) => m.id !== LEGACY_GREETING_ID);
     const body = all.length > MAX_PERSISTED_MESSAGES
       ? all.slice(-RECENT_MESSAGES_AFTER_COMPACTION)
       : trimMessages(all);
@@ -294,8 +298,8 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
       writeIndex(projectId, updated);
       return updated;
     });
-    return [...greeting, ...body];
-  }, [initialMessage.id, projectId, setDigestState]);
+    return body;
+  }, [projectId, setDigestState]);
 
   const setMessages = useCallback((next: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
     setMessagesState((prev) => {
@@ -308,25 +312,24 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
     digestRef.current = next;
     setDigestState(next);
     const sessionId = activeIdRef.current;
-    const current = loadSessionMessages(projectId, sessionId, initialMessage).filter((message) => message.id !== initialMessage.id);
+    const current = loadSessionMessages(projectId, sessionId);
     safeSetItem(sessionKey(projectId, sessionId), JSON.stringify({
       messages: trimMessages(current),
       digest: next ?? undefined,
       lastUpdatedAt: nowIso(),
     } satisfies PersistedChatSession));
-  }, [initialMessage, projectId, setDigestState]);
+  }, [projectId, setDigestState]);
 
   const compactMessages = useCallback((compactedIds?: ReadonlySet<string>) => {
     setMessagesState((prev) => {
       const retained = compactedIds && compactedIds.size > 0
-        ? prev.filter((message) => message.id === initialMessage.id || !compactedIds.has(message.id))
+        ? prev.filter((message) => !compactedIds.has(message.id))
         : [
-          ...prev.filter((message) => message.id === initialMessage.id),
-          ...prev.filter((message) => message.id !== initialMessage.id).slice(-RECENT_MESSAGES_AFTER_COMPACTION),
+          ...prev.slice(-RECENT_MESSAGES_AFTER_COMPACTION),
         ];
       return persistMessages(activeIdRef.current, retained);
     });
-  }, [initialMessage.id, persistMessages]);
+  }, [persistMessages]);
 
   const switchSession = useCallback((id: string) => {
     if (id === activeIdRef.current) return;
@@ -336,11 +339,11 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
       writeIndex(projectId, updated);
       return updated;
     });
-    setMessagesState(loadSessionMessages(projectId, id, initialMessage));
+    setMessagesState(loadSessionMessages(projectId, id));
     const nextDigest = loadSessionDigest(projectId, id);
     digestRef.current = nextDigest;
     setDigestState(nextDigest);
-  }, [initialMessage, projectId]);
+  }, [projectId]);
 
   const newSession = useCallback(() => {
     const meta = makeMeta();
@@ -349,10 +352,10 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
       writeIndex(projectId, updated);
       return updated;
     });
-    setMessagesState([initialMessage]);
+    setMessagesState([]);
     digestRef.current = null;
     setDigestState(null);
-  }, [initialMessage, projectId]);
+  }, [projectId]);
 
   const deleteSession = useCallback((id: string) => {
     safeRemoveItem(sessionKey(projectId, id));
@@ -362,7 +365,7 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
         const meta = makeMeta();
         const fresh: SessionIndex = { activeId: meta.id, sessions: [meta] };
         writeIndex(projectId, fresh);
-        setMessagesState([initialMessage]);
+        setMessagesState([]);
         digestRef.current = null;
         setDigestState(null);
         return fresh;
@@ -371,14 +374,14 @@ export function useChatSession(projectId: string | undefined, initialMessage: Ch
       const updated: SessionIndex = { activeId: nextActive, sessions: remaining };
       writeIndex(projectId, updated);
       if (prev.activeId === id) {
-        setMessagesState(loadSessionMessages(projectId, nextActive, initialMessage));
+        setMessagesState(loadSessionMessages(projectId, nextActive));
         const nextDigest = loadSessionDigest(projectId, nextActive);
         digestRef.current = nextDigest;
         setDigestState(nextDigest);
       }
       return updated;
     });
-  }, [initialMessage, projectId]);
+  }, [projectId]);
 
   const renameSession = useCallback((id: string, title: string) => {
     const trimmed = title.trim();
