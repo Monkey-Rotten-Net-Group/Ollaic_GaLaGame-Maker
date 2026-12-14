@@ -35,6 +35,7 @@ import {
 import { AppSettingsDialog, loadAppSettings } from './AppSettingsDialog';
 import { saveAppTheme, type AppSettings } from '../lib/app-settings';
 import { saveProjectMemory } from '../lib/project-memory';
+import { clearLastPosition, readLastPosition, summarizeLastPosition } from '../lib/last-position';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import './ProjectHome.css';
 
@@ -50,7 +51,7 @@ export interface Project {
   coverImage?: string;
 }
 
-type FilterKey = 'all' | 'favorites' | 'recent' | 'trash';
+type FilterKey = 'all' | 'favorites' | 'trash';
 type ViewMode = 'grid' | 'list';
 type SeedColor = 'violet' | 'crimson' | 'teal' | 'amber';
 
@@ -87,162 +88,20 @@ function formatNowTimestamp(): string {
   return `${y}/${m}/${d} ${hh}:${mm}`;
 }
 
-function getSceneVariant(name: string, index = 0): number {
-  if (!name) return index % 5;
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) % 5;
-}
-
 /**
- * Default Flat Geometric Visual Novel Scene Illustrations
- * Matches the clean flat SVG style in the user's reference screenshot:
- * - Variant 0: Sunset Window Frame & Golden Sun (黄昏窗格与落日)
- * - Variant 1: Summer Sky Red-White Lighthouse & Fluffy Cloud (红白灯塔与积雨云)
- * - Variant 2: Midnight Neon City Pillars (夜色霓虹街景)
- * - Variant 3: Starlit Rooftop & Crescent Moon (星夜天台)
- * - Variant 4: Warm Afternoon Bookshop Sunbeams (午后旧书屋)
+ * A project without an author cover shows its own name and scene count. An
+ * invented illustration would read as artwork the project does not have.
  */
-function DefaultSceneSvg({ variant, uid }: { variant: number; uid: string }) {
-  switch (variant % 5) {
-    case 0:
-      // Sunset Window Frame & Golden Sun (matches left card in screenshot)
-      return (
-        <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <defs>
-            <linearGradient id={`s0-bg-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#9e4756" />
-              <stop offset="65%" stopColor="#e58867" />
-              <stop offset="100%" stopColor="#f5b971" />
-            </linearGradient>
-          </defs>
-          <rect width="640" height="360" fill={`url(#s0-bg-${uid})`} />
-          {/* Warm Golden Sun */}
-          <circle cx="320" cy="185" r="82" fill="#f7d070" opacity="0.92" />
-          {/* Classroom / Room Window Silhouette Frame */}
-          <rect x="0" y="255" width="640" height="105" fill="#211624" />
-          <rect x="0" y="242" width="640" height="6" fill="#f7d070" opacity="0.55" />
-          <rect x="115" y="0" width="12" height="260" fill="#2b1d2e" />
-          <rect x="313" y="0" width="14" height="260" fill="#2b1d2e" />
-          <rect x="512" y="0" width="12" height="260" fill="#2b1d2e" />
-          <rect x="0" y="138" width="640" height="11" fill="#2b1d2e" />
-        </svg>
-      );
-    case 1:
-      // Red-White Lighthouse & Fluffy Cloud on Azure Sea (matches center Hero & 2nd card in screenshot)
-      return (
-        <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <defs>
-            <linearGradient id={`s1-bg-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#266485" />
-              <stop offset="72%" stopColor="#5aa2bd" />
-              <stop offset="100%" stopColor="#8ec9db" />
-            </linearGradient>
-          </defs>
-          <rect width="640" height="360" fill={`url(#s1-bg-${uid})`} />
-          {/* Puffy White Cumulonimbus Cloud on Right */}
-          <g fill="#f5f8fa">
-            <circle cx="430" cy="195" r="46" />
-            <circle cx="495" cy="170" r="64" />
-            <circle cx="565" cy="192" r="52" />
-            <rect x="425" y="192" width="145" height="50" rx="22" />
-          </g>
-          {/* Ocean Horizon Band */}
-          <rect x="0" y="250" width="640" height="110" fill="#184763" />
-          <rect x="315" y="264" width="245" height="4" rx="2" fill="#9ed8eb" opacity="0.65" />
-          <rect x="365" y="280" width="175" height="3" rx="1.5" fill="#9ed8eb" opacity="0.45" />
-          {/* Dark Headland Silhouette */}
-          <path d="M0 245 Q 160 228 295 256 L 295 360 L 0 360 Z" fill="#152331" />
-          {/* Iconic Red & White Lighthouse */}
-          <polygon points="106,242 114,116 142,116 150,242" fill="#ffffff" />
-          <polygon points="111,164 113,136 143,136 145,164" fill="#d9383a" />
-          <polygon points="108,116 128,92 148,116" fill="#d9383a" />
-        </svg>
-      );
-    case 2:
-      // Midnight Neon City Pillars (matches 3rd card in screenshot)
-      return (
-        <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <rect width="640" height="360" fill="#110e1c" />
-          {/* Dark City Building Silhouettes */}
-          <rect x="42" y="45" width="95" height="235" fill="#1b162b" />
-          <rect x="165" y="85" width="120" height="195" fill="#171326" />
-          <rect x="325" y="38" width="110" height="242" fill="#1d1830" />
-          <rect x="468" y="72" width="115" height="208" fill="#171326" />
-          {/* Glowing Vertical Neon Strips */}
-          <rect x="74" y="65" width="14" height="110" rx="3" fill="#2dd4bf" />
-          <rect x="392" y="55" width="14" height="95" rx="3" fill="#a855f7" />
-          <rect x="515" y="105" width="10" height="75" rx="3" fill="#f43f5e" opacity="0.85" />
-          {/* Wet Street Horizon */}
-          <rect x="0" y="265" width="640" height="95" fill="#0b0914" />
-          <rect x="65" y="292" width="120" height="4" rx="2" fill="#2dd4bf" opacity="0.5" />
-          <rect x="360" y="305" width="145" height="4" rx="2" fill="#a855f7" opacity="0.5" />
-        </svg>
-      );
-    case 3:
-      // Starlit Rooftop & Crescent Moon
-      return (
-        <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <defs>
-            <linearGradient id={`s3-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#161936" />
-              <stop offset="60%" stopColor="#2e3366" />
-              <stop offset="100%" stopColor="#54498c" />
-            </linearGradient>
-          </defs>
-          <rect width="640" height="360" fill={`url(#s3-bg-${uid})`} />
-          <circle cx="485" cy="110" r="36" fill="#fef08a" />
-          <circle cx="500" cy="98" r="32" fill="#282c59" />
-          <line
-            x1="210"
-            y1="65"
-            x2="335"
-            y2="125"
-            stroke="#ffffff"
-            strokeWidth="2.5"
-            opacity="0.8"
-          />
-          <circle cx="140" cy="115" r="2.5" fill="#ffffff" opacity="0.7" />
-          <circle cx="380" cy="80" r="2" fill="#ffffff" opacity="0.6" />
-          <rect x="0" y="260" width="640" height="100" fill="#121329" />
-        </svg>
-      );
-    default:
-      // Warm Afternoon Bookshop Sunbeams
-      return (
-        <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <defs>
-            <linearGradient id={`s4-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#4a2520" />
-              <stop offset="55%" stopColor="#8c422c" />
-              <stop offset="100%" stopColor="#d9823b" />
-            </linearGradient>
-          </defs>
-          <rect width="640" height="360" fill={`url(#s4-bg-${uid})`} />
-          <polygon points="140,0 280,0 460,360 240,360" fill="#fde68a" opacity="0.18" />
-          <polygon points="340,0 460,0 620,360 450,360" fill="#fed7aa" opacity="0.15" />
-          <rect x="0" y="265" width="640" height="95" fill="#291310" />
-        </svg>
-      );
-  }
-}
-
-function ProjectCoverArtwork({
-  project,
-  index,
-  uid,
-}: {
-  project: Project | null;
-  index: number;
-  uid: string;
-}) {
+function ProjectCoverArtwork({ project }: { project: Project | null }) {
   if (project?.coverImage) {
     return <img src={project.coverImage} alt={`${project.name} 封面`} />;
   }
-  const variant = project ? getSceneVariant(project.name, index) : 1;
-  return <DefaultSceneSvg variant={variant} uid={uid} />;
+  return (
+    <div className="ph-cover-placeholder">
+      <span className="ph-cover-placeholder__name">{project?.name}</span>
+      <span className="ph-cover-placeholder__meta">{project?.sceneCount ?? 0} 个场景</span>
+    </div>
+  );
 }
 
 export function ProjectHome() {
@@ -370,16 +229,14 @@ export function ProjectHome() {
     () => activeProjects.filter((p) => Boolean(p.isFavorite)),
     [activeProjects],
   );
-  const recentProjects = useMemo(() => activeProjects.slice(0, 12), [activeProjects]);
 
   const counts = useMemo(
     () => ({
       all: activeProjects.length,
       favorites: favoriteProjects.length,
-      recent: recentProjects.length,
       trash: trashedProjects.length,
     }),
-    [activeProjects.length, favoriteProjects.length, recentProjects.length, trashedProjects.length],
+    [activeProjects.length, favoriteProjects.length, trashedProjects.length],
   );
 
   const filtered = useMemo(() => {
@@ -387,9 +244,6 @@ export function ProjectHome() {
     switch (filter) {
       case 'favorites':
         base = favoriteProjects;
-        break;
-      case 'recent':
-        base = recentProjects;
         break;
       case 'trash':
         base = trashedProjects;
@@ -407,7 +261,7 @@ export function ProjectHome() {
         p.description.toLowerCase().includes(q) ||
         (p.path ?? '').toLowerCase().includes(q),
     );
-  }, [filter, favoriteProjects, recentProjects, trashedProjects, activeProjects, searchQuery]);
+  }, [filter, favoriteProjects, trashedProjects, activeProjects, searchQuery]);
 
   const featuredProject = useMemo(() => {
     if (selectedProjectId) {
@@ -417,11 +271,23 @@ export function ProjectHome() {
     return activeProjects[0] ?? null;
   }, [selectedProjectId, activeProjects]);
 
-  const featuredIndex = useMemo(() => {
-    if (!featuredProject) return 0;
-    const idx = activeProjects.findIndex((p) => p.id === featuredProject.id);
-    return idx >= 0 ? idx : 0;
-  }, [featuredProject, activeProjects]);
+  // An empty library has nothing to filter, search or switch views for, and its
+  // empty state owns the only create entry. A library with one project shows
+  // that project once, as the continue card, instead of repeating it below.
+  const libraryEmpty = projects.length === 0;
+  const searching = searchQuery.trim().length > 0;
+  const singleProjectMode =
+    filter === 'all' && !searching && activeProjects.length === 1 && !libraryEmpty;
+  const showCards = !singleProjectMode && filtered.length > 0;
+
+  const lastPosition = useMemo(
+    () => (featuredProject ? readLastPosition(featuredProject.id) : null),
+    [featuredProject],
+  );
+  const lastPositionSummary = useMemo(
+    () => (lastPosition ? summarizeLastPosition(lastPosition) : null),
+    [lastPosition],
+  );
 
   /**
    * Open a project card directly (preserving concurrent favorite/trash/delete mutations)
@@ -575,6 +441,7 @@ export function ProjectHome() {
     if (!confirmed) return;
     updateProjects((prev) => prev.filter((p) => p.id !== project.id));
     window.localStorage.removeItem(`project-path-${project.id}`);
+    clearLastPosition(project.id);
   };
 
   const handleOpenEditModal = (project: Project) => {
@@ -738,103 +605,104 @@ export function ProjectHome() {
         </button>
 
         {/* Center Filter Tabs + Search Pill */}
-        <div className="ph-center-island">
-          <nav className="ph-filter-pills" aria-label="作品分类筛选">
-            <button
-              type="button"
-              className={`ph-filter-pill ${filter === 'all' ? 'is-active' : ''}`}
-              aria-label={`项目（${counts.all}）`}
-              onClick={() => setFilter('all')}
-            >
-              <Folder size={13} />
-              <span>全部项目</span>
-              <span className="ph-filter-pill__count">{counts.all}</span>
-            </button>
+        {!libraryEmpty && (
+          <div className="ph-center-island">
+            <nav className="ph-filter-pills" aria-label="作品分类筛选">
+              {(counts.all > 0 || filter === 'all') && (
+                <button
+                  type="button"
+                  className={`ph-filter-pill ${filter === 'all' ? 'is-active' : ''}`}
+                  aria-label={`项目（${counts.all}）`}
+                  onClick={() => setFilter('all')}
+                >
+                  <Folder size={13} />
+                  <span>全部项目</span>
+                  <span className="ph-filter-pill__count">{counts.all}</span>
+                </button>
+              )}
 
-            <button
-              type="button"
-              className={`ph-filter-pill ${filter === 'favorites' ? 'is-active' : ''}`}
-              aria-label={`收藏（${counts.favorites}）`}
-              onClick={() => setFilter('favorites')}
-            >
-              <Star size={13} />
-              <span>我的收藏</span>
-              <span className="ph-filter-pill__count">{counts.favorites}</span>
-            </button>
+              {(counts.favorites > 0 || filter === 'favorites') && (
+                <button
+                  type="button"
+                  className={`ph-filter-pill ${filter === 'favorites' ? 'is-active' : ''}`}
+                  aria-label={`收藏（${counts.favorites}）`}
+                  onClick={() => setFilter('favorites')}
+                >
+                  <Star size={13} />
+                  <span>我的收藏</span>
+                  <span className="ph-filter-pill__count">{counts.favorites}</span>
+                </button>
+              )}
 
-            <button
-              type="button"
-              className={`ph-filter-pill ${filter === 'recent' ? 'is-active' : ''}`}
-              aria-label={`最近（${counts.recent}）`}
-              onClick={() => setFilter('recent')}
-            >
-              <Clock size={13} />
-              <span>最近编辑</span>
-              <span className="ph-filter-pill__count">{counts.recent}</span>
-            </button>
+              {(counts.trash > 0 || filter === 'trash') && (
+                <button
+                  type="button"
+                  className={`ph-filter-pill ${filter === 'trash' ? 'is-active' : ''}`}
+                  aria-label={`回收站（${counts.trash}）`}
+                  onClick={() => setFilter('trash')}
+                >
+                  <Trash2 size={13} />
+                  <span>回收站</span>
+                  <span className="ph-filter-pill__count">{counts.trash}</span>
+                </button>
+              )}
+            </nav>
 
-            <button
-              type="button"
-              className={`ph-filter-pill ${filter === 'trash' ? 'is-active' : ''}`}
-              aria-label={`回收站（${counts.trash}）`}
-              onClick={() => setFilter('trash')}
-            >
-              <Trash2 size={13} />
-              <span>回收站</span>
-              <span className="ph-filter-pill__count">{counts.trash}</span>
-            </button>
-          </nav>
+            <span className="ph-island-divider" aria-hidden="true" />
 
-          <span className="ph-island-divider" aria-hidden="true" />
-
-          <div className="ph-search-pill">
-            <Search size={13} className="ph-search-pill__icon" />
-            <input
-              type="search"
-              role="searchbox"
-              aria-label="搜索项目"
-              placeholder="搜索作品、简介或路径..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="ph-search-pill__input"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="ph-search-pill__clear"
-                aria-label="清除搜索"
-                onClick={() => setSearchQuery('')}
-              >
-                <X size={11} />
-              </button>
-            )}
+            <div className="ph-search-pill">
+              <Search size={13} className="ph-search-pill__icon" />
+              <input
+                type="search"
+                role="searchbox"
+                aria-label="搜索项目"
+                placeholder="搜索作品、简介或路径..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="ph-search-pill__input"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="ph-search-pill__clear"
+                  aria-label="清除搜索"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Right Actions + Seed Dots + Theme Toggle */}
         <div className="ph-right-island">
-          <button
-            type="button"
-            className="ph-action-pill"
-            aria-label="打开已有项目"
-            onClick={() => void handleOpenExistingFolder()}
-          >
-            <FolderOpen size={13} />
-            <span>打开已有项目</span>
-          </button>
+          {!libraryEmpty && (
+            <>
+              <button
+                type="button"
+                className="ph-action-pill"
+                aria-label="打开已有项目"
+                onClick={() => void handleOpenExistingFolder()}
+              >
+                <FolderOpen size={13} />
+                <span>打开已有项目</span>
+              </button>
 
-          <button
-            type="button"
-            className="ph-action-pill"
-            aria-label="新建项目"
-            onClick={() => {
-              setCreateError('');
-              setCreateOpen(true);
-            }}
-          >
-            <Plus size={14} />
-            <span>新建项目</span>
-          </button>
+              <button
+                type="button"
+                className="ph-action-pill"
+                aria-label="新建项目"
+                onClick={() => {
+                  setCreateError('');
+                  setCreateOpen(true);
+                }}
+              >
+                <Plus size={14} />
+                <span>新建项目</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -862,16 +730,17 @@ export function ProjectHome() {
       <main className="ph-stage-container">
         {/* Split White Hero Card (Left Visual Stage + Right White Info Panel) */}
         {featuredProject && (
-          <section className="ph-hero-card" aria-label="项目详情">
-            <div className="ph-hero-visual">
-              <div className="ph-hero-visual__art">
-                <ProjectCoverArtwork
-                  project={featuredProject}
-                  index={featuredIndex}
-                  uid={`hero-${featuredProject.id}`}
-                />
+          <section
+            className={`ph-hero-card ${featuredProject.coverImage ? '' : 'ph-hero-card--plain'}`}
+            aria-label="项目详情"
+          >
+            {featuredProject.coverImage && (
+              <div className="ph-hero-visual">
+                <div className="ph-hero-visual__art">
+                  <ProjectCoverArtwork project={featuredProject} />
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="ph-hero-info">
               <div className="ph-hero-info__top">
@@ -884,6 +753,12 @@ export function ProjectHome() {
                     <BookOpen size={11} />
                     {featuredProject.sceneCount} 个场景
                   </span>
+                  {featuredProject.path && (
+                    <span className="ph-meta-chip" title={featuredProject.path}>
+                      <MapPin size={11} />
+                      {featuredProject.path}
+                    </span>
+                  )}
                   {featuredProject.lastModified && (
                     <span className="ph-meta-chip">
                       <Clock size={11} />
@@ -891,6 +766,15 @@ export function ProjectHome() {
                     </span>
                   )}
                 </div>
+                {lastPositionSummary && (
+                  <p className="ph-last-position">
+                    <span className="ph-last-position__label">上次写到</span>
+                    <span className="ph-last-position__where">{lastPositionSummary.where}</span>
+                    {lastPositionSummary.quote && (
+                      <span className="ph-last-position__quote">{lastPositionSummary.quote}</span>
+                    )}
+                  </p>
+                )}
               </div>
               <div className="ph-hero-info__footer">
                 <button
@@ -899,7 +783,7 @@ export function ProjectHome() {
                   onClick={() => void handleOpenProjectCard(featuredProject)}
                 >
                   <Play size={12} fill="currentColor" />
-                  <span>继续创作</span>
+                  <span>{lastPositionSummary ? '继续' : '继续创作'}</span>
                 </button>
                 <button
                   type="button"
@@ -909,6 +793,42 @@ export function ProjectHome() {
                   <Pencil size={13} />
                   <span>编辑设定</span>
                 </button>
+                {singleProjectMode && (
+                  <div className="ph-hero-actions">
+                    <button
+                      type="button"
+                      className={`ph-card__icon-btn ${featuredProject.isFavorite ? 'is-starred' : ''}`}
+                      aria-label={
+                        featuredProject.isFavorite
+                          ? `取消收藏 ${featuredProject.name}`
+                          : `收藏 ${featuredProject.name}`
+                      }
+                      onClick={() => handleToggleFavorite(featuredProject)}
+                    >
+                      <Star
+                        size={12}
+                        fill={featuredProject.isFavorite ? 'currentColor' : 'none'}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      className="ph-card__icon-btn"
+                      aria-label={`更换封面 ${featuredProject.name}`}
+                      title="自定义卡片背景图"
+                      onClick={() => handleTriggerQuickCoverUpload(featuredProject.id)}
+                    >
+                      <ImageIcon size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ph-card__icon-btn ph-card__icon-btn--danger"
+                      aria-label={`移入回收站 ${featuredProject.name}`}
+                      onClick={() => handleMoveToTrash(featuredProject)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </section>
@@ -916,34 +836,36 @@ export function ProjectHome() {
 
         {/* 3. Bottom Works Gallery Shelf (支持自定义封面 + 恢复作品简介 description) */}
         <section className="ph-shelf" aria-label="作品列表">
-          <div className="ph-shelf-bar">
-            <div className="ph-shelf-bar__left">
-              <h2 className="ph-shelf-heading">项目列表</h2>
-            </div>
+          {showCards && (
+            <div className="ph-shelf-bar">
+              <div className="ph-shelf-bar__left">
+                <h2 className="ph-shelf-heading">项目列表</h2>
+              </div>
 
-            <div className="ph-view-pills" role="group" aria-label="视图切换">
-              <button
-                type="button"
-                className={`ph-view-pill ${viewMode === 'grid' ? 'is-active' : ''}`}
-                aria-label="网格视图"
-                title="网格视图"
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => setViewMode('grid')}
-              >
-                <LayoutGrid size={13} />
-              </button>
-              <button
-                type="button"
-                className={`ph-view-pill ${viewMode === 'list' ? 'is-active' : ''}`}
-                aria-label="列表视图"
-                title="列表视图"
-                aria-pressed={viewMode === 'list'}
-                onClick={() => setViewMode('list')}
-              >
-                <List size={13} />
-              </button>
+              <div className="ph-view-pills" role="group" aria-label="视图切换">
+                <button
+                  type="button"
+                  className={`ph-view-pill ${viewMode === 'grid' ? 'is-active' : ''}`}
+                  aria-label="网格视图"
+                  title="网格视图"
+                  aria-pressed={viewMode === 'grid'}
+                  onClick={() => setViewMode('grid')}
+                >
+                  <LayoutGrid size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`ph-view-pill ${viewMode === 'list' ? 'is-active' : ''}`}
+                  aria-label="列表视图"
+                  title="列表视图"
+                  aria-pressed={viewMode === 'list'}
+                  onClick={() => setViewMode('list')}
+                >
+                  <List size={13} />
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {openingId && (
             <div className="ph-banner ph-banner--opening" role="status">
@@ -972,23 +894,29 @@ export function ProjectHome() {
             </div>
           )}
 
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && (
             <div className="ph-empty-state">
               <h3 className="ph-empty-state__title">
-                {searchQuery
+                {searching
                   ? '没有找到匹配的项目'
                   : filter === 'trash'
                     ? '回收站是空的'
+                    : filter === 'favorites'
+                      ? '没有收藏的作品'
                     : '暂无项目'}
               </h3>
               <p className="ph-empty-state__desc">
-                {searchQuery
+                {searching
                   ? '没有找到符合当前搜索词的作品，试试清除搜索词或切换分类。'
                   : filter === 'trash'
                     ? '回收站里暂时没有被移除的作品。'
-                    : '可新建项目或打开已有项目。'}
+                    : filter === 'favorites'
+                      ? '收藏的作品会出现在这里。'
+                      : libraryEmpty
+                        ? '还没有作品。新建一个，或打开已有的工程文件夹。'
+                        : '作品都在回收站里。'}
               </p>
-              {searchQuery ? (
+              {searching ? (
                 <button
                   type="button"
                   className="ph-ink-cta"
@@ -998,10 +926,36 @@ export function ProjectHome() {
                   清除搜索
                 </button>
               ) : null}
+              {libraryEmpty && (
+                <div className="ph-empty-state__actions">
+                  <button
+                    type="button"
+                    className="ph-ink-cta"
+                    aria-label="新建项目"
+                    onClick={() => {
+                      setCreateError('');
+                      setCreateOpen(true);
+                    }}
+                  >
+                    <Plus size={14} />
+                    <span>新建项目</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ph-soft-btn"
+                    aria-label="打开已有项目"
+                    onClick={() => void handleOpenExistingFolder()}
+                  >
+                    <FolderOpen size={13} />
+                    <span>打开已有项目</span>
+                  </button>
+                </div>
+              )}
             </div>
-          ) : (
+          )}
+          {showCards && (
             <div className={`ph-cards-row ${viewMode === 'list' ? 'ph-cards-row--list' : ''}`}>
-              {filtered.map((project, idx) => {
+              {filtered.map((project) => {
                 const isTrashed = Boolean(project.deleted);
                 const isSelected = featuredProject?.id === project.id;
 
@@ -1025,15 +979,13 @@ export function ProjectHome() {
                     >
                       {/* Upper Artwork / Custom User Background */}
                       <div className="ph-card__visual">
-                        <ProjectCoverArtwork
-                          project={project}
-                          index={idx}
-                          uid={`card-${project.id}-${idx}`}
-                        />
-                        <span className="ph-card__scene-pill">
-                          <BookOpen size={10} />
-                          {project.sceneCount} 个场景
-                        </span>
+                        <ProjectCoverArtwork project={project} />
+                        {project.coverImage && (
+                          <span className="ph-card__scene-pill">
+                            <BookOpen size={10} />
+                            {project.sceneCount} 个场景
+                          </span>
+                        )}
                       </div>
 
                       {/* Lower White Box with Title + Restored Description + Footer */}

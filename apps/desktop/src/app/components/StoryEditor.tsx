@@ -22,6 +22,7 @@ import {
   type ProjectInfo,
 } from '../lib/webgal-ipc';
 import { rememberHandSavedScene } from '../lib/scene-hand-edits';
+import { readLastPosition, restoreNodeIndex, writeLastPosition } from '../lib/last-position';
 import { listCharacters, listCharacterNames } from '../lib/character-ipc';
 import type { Character } from '../lib/character-types';
 import { characterColor } from '../lib/character-editing';
@@ -243,6 +244,34 @@ export function StoryEditor() {
     return nodes.findIndex((n) => n.id === selectedNode.id);
   }, [nodes, selectedNode]);
 
+  // One-shot request that scrolls a restored command into view.
+  const [revealRequest, setRevealRequest] = useState<{ nodeId: string; token: number } | null>(
+    null,
+  );
+  const revealTokenRef = useRef(0);
+
+  // The home screen reads this record to say where the author stopped.
+  const recordPosition = useCallback(
+    (sceneFile: string, nodeIndex: number) => {
+      if (!projectId) return;
+      const node = sceneFile === currentSceneName ? nodesRef.current[nodeIndex] : undefined;
+      writeLastPosition(projectId, {
+        sceneFile,
+        nodeIndex,
+        text: node?.content ?? '',
+        character: node?.character,
+      });
+    },
+    [currentSceneName, nodesRef, projectId],
+  );
+
+  useEffect(() => {
+    if (!projectId || loading || !selectedNode) return;
+    const nodeIndex = nodes.findIndex((node) => node.id === selectedNode.id);
+    if (nodeIndex < 0) return;
+    recordPosition(currentSceneName, nodeIndex);
+  }, [currentSceneName, loading, nodes, projectId, recordPosition, selectedNode]);
+
   const sourceStateRef = useRef({ showScript, scriptSource });
   sourceStateRef.current = { showScript, scriptSource };
 
@@ -370,6 +399,7 @@ export function StoryEditor() {
     const init = async () => {
       // Try to restore project path from localStorage
       const storedPath = localStorage.getItem(`project-path-${projectId}`);
+      const storedPosition = projectId ? readLastPosition(projectId) : null;
       const sceneName = requestedSceneName;
       setCurrentSceneName(sceneName);
 
@@ -378,7 +408,10 @@ export function StoryEditor() {
           const info = await openProject(storedPath);
           setProjectPath(storedPath);
           setProjectInfo(info);
-          const initialSceneName = chooseInitialScene(info.scenes, requestedScene);
+          const initialSceneName = chooseInitialScene(
+            info.scenes,
+            requestedScene ?? storedPosition?.sceneFile ?? null,
+          );
           const sceneCandidates = Array.from(new Set([
             initialSceneName,
             ...info.scenes,
@@ -391,12 +424,14 @@ export function StoryEditor() {
               await editorCommitCoordinator.waitForCommit(sceneName);
               const loaded = await loadScene(scenePath);
               setCurrentSceneName(sceneName);
+              let restoredNodes = loaded;
             // Restore sessionStorage draft left by assets-page navigation
             const draftKey = `scene-draft-${projectId}-${sceneName}`;
             const draftJson = sessionStorage.getItem(draftKey);
             if (draftJson) {
               try {
                 const draft = JSON.parse(draftJson) as WebGalNode[];
+                restoredNodes = draft;
                 setNodes(draft);
                 const text = await serializeScene(draft);
                 setScriptSource(text);
@@ -412,6 +447,13 @@ export function StoryEditor() {
               const text = await serializeScene(loaded);
               setScriptSource(text);
             }
+              const restoreIndex = restoreNodeIndex(storedPosition, sceneName, restoredNodes.length);
+              if (restoreIndex !== null) {
+                const target = restoredNodes[restoreIndex];
+                setSelectedNode(target);
+                revealTokenRef.current += 1;
+                setRevealRequest({ nodeId: target.id, token: revealTokenRef.current });
+              }
               loadedInitialScene = true;
               break;
             } catch (e) {
@@ -463,7 +505,7 @@ export function StoryEditor() {
       setLoading(false);
     };
     init();
-  }, [projectId, requestedSceneName, requestedScene, chooseInitialScene, editorCommitCoordinator, loadCharacterColors, refreshSceneGraph, setDirty, setNodes, setScriptSource]);
+  }, [projectId, requestedSceneName, requestedScene, chooseInitialScene, editorCommitCoordinator, loadCharacterColors, refreshSceneGraph, setDirty, setNodes, setScriptSource, setSelectedNode]);
 
   // ---------------------------------------------------------------------------
   // 同步节点到脚本文本
@@ -582,10 +624,11 @@ export function StoryEditor() {
   const jumpToNode = useCallback(async (index: number) => {
     const scriptChanging = dirtyRef.current;
     if (scriptChanging && !await handleSave()) return;
+    recordPosition(currentSceneName, index);
     setPreviewLayout((prev) => (prev === 'hidden' ? preferredDockLayout : prev));
     setPreviewStarted(true);
     runtimePreview.jump(currentSceneName, index + 1, { scriptChanging });
-  }, [dirtyRef, handleSave, preferredDockLayout, runtimePreview, currentSceneName]);
+  }, [dirtyRef, handleSave, preferredDockLayout, recordPosition, runtimePreview, currentSceneName]);
 
   // Guard navigation that would discard unsaved changes (back to home, window close)
   const guardedNavigate = useCallback((action: () => void) => {
@@ -852,10 +895,11 @@ export function StoryEditor() {
     const scriptChanging = dirtyRef.current || sceneFile !== currentSceneName;
     if (dirtyRef.current && !(await handleSave())) return;
     if (sceneFile !== currentSceneName) await handleSwitchSceneRef.current(sceneFile);
+    recordPosition(sceneFile, nodeIndex);
     setPreviewLayout((prev) => (prev === 'hidden' ? preferredDockLayout : prev));
     setPreviewStarted(true);
     runtimePreview.jump(sceneFile, nodeIndex + 1, { scriptChanging });
-  }, [currentSceneName, dirtyRef, handleSave, preferredDockLayout, runtimePreview]);
+  }, [currentSceneName, dirtyRef, handleSave, preferredDockLayout, recordPosition, runtimePreview]);
 
   // Edit one line of a scene file from the workflow node review.
   const editSceneLine = useCallback(async (sceneFile: string, nodeIndex: number, text: string) => {
@@ -1470,7 +1514,7 @@ export function StoryEditor() {
                     ) : (
                       <ScriptCommandStream displayMode={scriptMode === 'compact' ? 'compact' : 'stream'} nodes={nodes} selectedNode={selectedNode} currentSceneName={currentSceneName} sceneHeaders={sceneHeaders}
                         onSelectNode={setSelectedNode} onInsertNode={insertNode} onDeleteNode={deleteNode} onCopyNode={copyNode} onCutNode={cutNode} onPasteNode={pasteNode} onReorderNodes={reorderNodes} onJumpToIndex={jumpToNode} onCreateUnlockNode={createUnlockNode}
-                        clipboardNode={clipboardNode} characterColors={characterColors} characters={charactersForAi} searchQuery={commandSearchQuery} previewEntries={aiPreviewEntries} projectPath={projectPath ?? undefined} />
+                        clipboardNode={clipboardNode} characterColors={characterColors} characters={charactersForAi} searchQuery={commandSearchQuery} previewEntries={aiPreviewEntries} projectPath={projectPath ?? undefined} revealRequest={revealRequest} />
                     )}
                     {selectedNode && !showScript && <div className="absolute inset-y-0 right-0 z-30 w-full max-w-80 border-l border-border bg-surface-container-lowest shadow-[-8px_0_24px_var(--shadow-soft)]">
                       <DetailPanel node={selectedNode} onUpdateNode={updateSelectedNode} onDeleteNode={deleteSelectedNode} onClose={() => setSelectedNode(null)} characterNames={charactersForAi.map((character) => character.name)} projectPath={projectPath ?? undefined} characters={charactersForAi} projectId={projectId} scenes={projectInfo?.scenes ?? []} sceneHeaders={sceneHeaders} />
