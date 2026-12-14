@@ -16,7 +16,8 @@
 
 import type { ToolDef } from './ai-ipc';
 import { listAiUploads, readAiUpload } from './ai-uploads-ipc';
-import { listAllAssets, listAssets, type AssetInfo } from './assets-ipc';
+import { assetMetadataEntry, loadAssetMetadata } from './asset-metadata';
+import { listAllAssets, listAssets, type AssetInfo, type AssetMetadata } from './assets-ipc';
 import { getCharacter, listCharacterNames, listCharacters } from './character-ipc';
 import { addMemoryEntry, deleteMemoryEntry, MEMORY_CATEGORIES, memoryEntries, readProjectMemory, updateMemoryEntry, type MemoryCategory } from './project-memory';
 import { getScenePath, listScenes, parseScene, parseSceneHeader, readFileText } from './webgal-ipc';
@@ -46,6 +47,7 @@ export interface AgentTool {
 export interface ToolContext {
   projectPath: string | null;
   currentSceneName: string;
+  currentSceneContext?: { source: string; fullyIncluded: boolean };
   /**
    * Reference files attached to the message being answered. Attaching is the
    * access gate, not just a ranking hint: files the user did not attach are
@@ -165,30 +167,40 @@ function buildFigureMeta(characters: Character[], assets: AssetInfo[]): Map<stri
   return byTail;
 }
 
-function summarizeAssets(assets: AssetInfo[], query?: string, figureMeta?: Map<string, FigureMeta>): unknown {
-  let list = assets;
-  if (query) {
-    const q = query.toLowerCase();
-    list = list.filter((a) => {
-      const meta = a.category === 'figure' ? figureMeta?.get(figureFileTail(a.name)) : undefined;
-      return [
-        a.name,
-        a.category,
-        meta?.character ?? '',
-        meta?.emotion ?? '',
-      ].some((value) => value.toLowerCase().includes(q));
-    });
-  }
+function summarizeAssets(
+  assets: AssetInfo[],
+  query: string | undefined,
+  metadata: AssetMetadata | undefined,
+  figureMeta: Map<string, FigureMeta> | undefined,
+): unknown {
+  const normalizedQuery = query?.normalize('NFKC').toLowerCase();
+  const keywords = normalizedQuery?.split(/\s+/u) ?? [];
+  const list = assets.flatMap(({ name, category }) => {
+    const figure = category === 'figure' ? figureMeta?.get(figureFileTail(name)) : undefined;
+    const alias = metadata && assetMetadataEntry(metadata.aliases, category, name);
+    const description = metadata && assetMetadataEntry(metadata.descriptions, category, name);
+    const tags = (metadata && assetMetadataEntry(metadata.tags, category, name)) ?? [];
+    if (normalizedQuery) {
+      const fields = [name, category, alias ?? '', description ?? '', figure?.character ?? '',
+        figure?.emotion ?? '', ...tags, tags.join('')]
+        .map((value) => value.normalize('NFKC').toLowerCase());
+      if (!fields.some((value) => value.includes(normalizedQuery))
+          && !keywords.every((keyword) => fields.some((value) => value.includes(keyword)))) {
+        return [];
+      }
+    }
+    return [{
+      name, category, ...figure,
+      ...(alias ? { alias } : {}),
+      ...(description ? { description: description.slice(0, 240) } : {}),
+      ...(tags.length > 0 ? { tags: tags.slice(0, 12) } : {}),
+    }];
+  });
   const truncated = list.length > ASSET_LIST_LIMIT;
   return {
     total: list.length,
     truncated,
-    assets: list.slice(0, ASSET_LIST_LIMIT).map((a) => {
-      const meta = a.category === 'figure' ? figureMeta?.get(figureFileTail(a.name)) : undefined;
-      return meta
-        ? { name: a.name, category: a.category, character: meta.character, emotion: meta.emotion }
-        : { name: a.name, category: a.category };
-    }),
+    assets: list.slice(0, ASSET_LIST_LIMIT),
   };
 }
 
@@ -574,27 +586,20 @@ const readTools: AgentTool[] = [
       const name = asString(args.name);
       if (!name) throw new Error('read_scene 需要场景文件名 name。');
       const stagedContent = ctx.stagedSceneContents?.get(name);
-      const content =
-        stagedContent !== undefined
-          ? stagedContent
-          : await readFileText(await getScenePath(projectPath, name));
+      const activeScene = name === ctx.currentSceneName ? ctx.currentSceneContext : undefined;
       const fromLine = asInt(args.fromLine) ?? 1;
-      const lines = content.replace(/\r\n/g, '\n').split('\n');
-      if (
-        stagedContent === undefined
-        && ctx.currentSceneName
-        && name === ctx.currentSceneName
-        && fromLine <= 1
-        && lines.length <= 9999
-      ) {
+      if (stagedContent === undefined && activeScene?.fullyIncluded && fromLine <= 1) {
+        const totalLines = activeScene.source.split('\n').length;
         return {
           name,
           alreadyInSystemContext: true,
-          totalLines: lines.length,
+          totalLines,
           truncated: false,
-          note: `场景 ${name}（共 ${lines.length} 行）的完整带行号脚本已在系统提示词「当前场景脚本」中提供，请直接引用其中的行号与内容，无需重复读取。`,
+          note: `场景 ${name}（共 ${totalLines} 行）的完整带行号脚本已在系统提示词「当前场景脚本」中提供，请直接引用其中的行号与内容，无需重复读取。`,
         };
       }
+      const content = stagedContent ?? activeScene?.source
+        ?? await readFileText(await getScenePath(projectPath, name));
       const numbered = numberScript(content, fromLine, asInt(args.maxLines) ?? SCENE_READ_MAX_LINES);
       return { name, ...numbered };
     },
@@ -602,27 +607,30 @@ const readTools: AgentTool[] = [
   {
     name: 'search_assets',
     description:
-      '查询素材库可用文件。可按 category（background/figure/bgm/vocal/video）筛选，按 query 子串匹配文件名。引用素材时只能使用这里返回的文件名。figure（立绘）会附带其所属 character（角色）与 emotion（表情）——立绘表达的是“某角色的某表情”，插入 changeFigure 时优先用 get_character 的 sprites 选定表情。',
+      '查询素材库可用文件。可按 category（background/figure/bgm/vocal/video）筛选，query 匹配文件名、别名、描述和标签，多个关键词用空格分隔。引用素材时只能使用这里返回的 name。figure（立绘）会附带其所属 character（角色）与 emotion（表情），插入 changeFigure 时优先用 get_character 的 sprites 选定表情。',
     kind: 'read',
     schema: {
       type: 'object',
       properties: {
         category: { type: 'string', description: '素材类别，省略则查全部' },
-        query: { type: 'string', description: '文件名子串过滤' },
+        query: { type: 'string', description: '文件名或素材关键词，例如「雨夜 教室」' },
       },
       required: [],
     },
     run: async (args, ctx) => {
       const projectPath = requireProject(ctx);
       const category = asString(args.category);
-      const assets = category ? await listAssets(projectPath, category) : await listAllAssets(projectPath);
+      const [assets, metadata] = await Promise.all([
+        category ? listAssets(projectPath, category) : listAllAssets(projectPath),
+        loadAssetMetadata(projectPath).catch(() => undefined),
+      ]);
       // For figures, annotate each file with its owning character + emotion so
       // the model picks expressions, not bare filenames.
       const wantsFigures = !category || category === 'figure' || category.startsWith('figure');
       const figureMeta = wantsFigures
         ? buildFigureMeta(await listCharacters(projectPath), assets)
         : undefined;
-      return summarizeAssets(assets, asString(args.query), figureMeta);
+      return summarizeAssets(assets, asString(args.query), metadata, figureMeta);
     },
   },
   {

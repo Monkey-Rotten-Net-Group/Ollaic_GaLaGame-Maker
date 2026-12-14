@@ -200,6 +200,10 @@ impl Backend {
                 self.project.clone(),
             )?)
             .map_err(|e| e.to_string()),
+            "load_asset_metadata" => serde_json::to_value(
+                crate::assets::commands::load_asset_metadata(self.project.clone())?,
+            )
+            .map_err(|e| e.to_string()),
             "read_project_memory" => serde_json::to_value(
                 crate::webgal::project::read_project_memory(self.project.clone())?,
             )

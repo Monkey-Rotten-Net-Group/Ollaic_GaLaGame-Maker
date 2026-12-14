@@ -138,7 +138,11 @@ describe('list_scenes and read_scene tools', () => {
 
     const currentRead = (await getTool('read_scene')!.run(
       { name: 'start.txt', maxLines: 400 },
-      { projectPath: '/tmp/project', currentSceneName: 'start.txt' },
+      {
+        projectPath: '/tmp/project',
+        currentSceneName: 'start.txt',
+        currentSceneContext: { source: 'intro:山路尽头的钟声;\n:第二行;', fullyIncluded: true },
+      },
     )) as Record<string, unknown>;
     expect(currentRead).toMatchObject({
       name: 'start.txt',
@@ -158,6 +162,18 @@ describe('list_scenes and read_scene tools', () => {
       truncated: false,
       text: '1: intro:山路尽头的钟声;\n2: :第二行;',
     });
+  });
+
+  it('pages through the live draft when the active scene context only includes an excerpt', async () => {
+    const source = 'intro:未保存章节;\r\n\r\n:选中的对白;\r\n:后续对白;';
+    const currentSceneContext = { source, fullyIncluded: false };
+    const ctx = { projectPath: '/tmp/project', currentSceneName: 'start.txt', currentSceneContext };
+    const tool = getTool('read_scene');
+    if (!tool) throw new Error('read_scene is required');
+    const first = await tool.run({ name: 'start.txt', maxLines: 2 }, ctx);
+    const next = await tool.run({ name: 'start.txt', fromLine: 3, maxLines: 2 }, ctx);
+    expect(first).toMatchObject({ text: '1: intro:未保存章节;\n2: ', totalLines: 4, truncated: true });
+    expect(next).toMatchObject({ text: '3: :选中的对白;\n4: :后续对白;', totalLines: 4 });
   });
 
   it('returns staged scene contents instead of short-circuiting or reading stale disk files', async () => {
@@ -252,6 +268,54 @@ describe('list_scenes and read_scene tools', () => {
         nextScenes: [],
       }),
     ]);
+  });
+});
+
+describe('search_assets tool', () => {
+  it('finds listed assets by scoped aliases, descriptions, and tags while returning real files', async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'list_assets') return [
+        { name: 'bg_017.webp', category: 'background' },
+        { name: 'bg_018.webp', category: 'background' },
+        { name: 'bg_019.webp', category: 'background' },
+      ];
+      if (command === 'load_asset_metadata') return {
+        aliases: { 'bg_017.webp': '旧称', 'background/bg_017.webp': '教学楼', 'figure/bg_018.webp': '教学楼' },
+        descriptions: { 'background/bg_017.webp': '晚自习结束后的雨夜教室', 'background/deleted.webp': '雨夜教室' },
+        tags: { 'background/bg_017.webp': ['雨夜', '教室'], 'bg_019.webp': ['操场'] },
+        references: {}, sceneCards: {}, cgCards: {}, voiceCards: {}, deletedSceneCards: [], deletedCgCards: [], deletedVoiceCards: [],
+      };
+      throw new Error(`Unexpected IPC command: ${command}`);
+    });
+    const tool = getTool('search_assets');
+    if (!tool) throw new Error('search_assets is required');
+    const ctx = { projectPath: '/tmp/project', currentSceneName: 'start.txt' };
+    const expected = {
+      total: 1, truncated: false,
+      assets: [{ name: 'bg_017.webp', category: 'background', alias: '教学楼', description: '晚自习结束后的雨夜教室', tags: ['雨夜', '教室'] }],
+    };
+    for (const query of ['雨夜教室', '教学楼', '雨夜 教室', '晚自习', 'BG_017']) {
+      expect(await tool.run({ category: 'background', query }, ctx)).toEqual(expected);
+    }
+    expect(await tool.run({ category: 'background', query: '操场' }, ctx)).toMatchObject({
+      assets: [{ name: 'bg_019.webp', tags: ['操场'] }],
+    });
+  });
+
+  it('still finds real filenames when asset metadata cannot be loaded', async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'list_assets') return [{ name: 'bg_017.webp', category: 'background' }];
+      throw new Error('metadata unavailable');
+    });
+    const tool = getTool('search_assets');
+    if (!tool) throw new Error('search_assets is required');
+    const result = await tool.run({ category: 'background', query: 'BG_017' }, {
+      projectPath: '/tmp/project',
+      currentSceneName: 'start.txt',
+    });
+    expect(result).toEqual({
+      total: 1, truncated: false, assets: [{ name: 'bg_017.webp', category: 'background' }],
+    });
   });
 });
 
