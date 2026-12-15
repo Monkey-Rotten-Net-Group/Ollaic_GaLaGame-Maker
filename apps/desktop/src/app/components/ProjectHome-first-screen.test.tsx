@@ -77,14 +77,14 @@ describe('project home first screen', () => {
     expect(screen.queryByRole('button', { name: /^最近/ })).not.toBeInTheDocument();
   });
 
-  it('drops the abstract placeholder cover for the work name and scene count', () => {
+  it('keeps the hero card plain without a cover while shelf cards keep default illustrations', () => {
     storeProjects([project(), project({ id: 'second', name: '下一站夏天', sceneCount: 8 })]);
     const { container } = render(<ProjectHome />);
 
     expect(container.querySelector('.ph-hero-visual')).toBeNull();
-    expect(container.querySelector('.ph-card__visual svg')).toBeNull();
-    expect(container.querySelectorAll('.ph-cover-placeholder')).toHaveLength(2);
-    expect(screen.getAllByText('6 个场景').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('.ph-card__visual > svg')).toHaveLength(2);
+    expect(container.querySelectorAll('.ph-card__scene-pill')).toHaveLength(2);
+    expect(screen.getByText('8 个场景')).toBeInTheDocument();
   });
 
   it('keeps an author cover as the hero artwork', () => {

@@ -762,37 +762,6 @@
   transform: scale(1.05);
 }
 
-/* Without an author cover the visual area states what the project is. */
-.ph-cover-placeholder {
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 4px;
-  background: var(--ph-surface-low);
-  color: var(--ph-on-surface);
-}
-
-.ph-cover-placeholder__name {
-  font-family: var(--ph-font-display);
-  font-size: 15px;
-  font-weight: 800;
-  line-height: 1.3;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.ph-cover-placeholder__meta {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ph-on-surface-variant);
-}
-
 .ph-card__scene-pill {
   position: absolute;
   left: 10px;
