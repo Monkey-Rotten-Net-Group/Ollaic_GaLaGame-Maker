@@ -105,7 +105,7 @@ export function SceneWorkReview({
       await load();
       return true;
     } catch (error) {
-      setSaveError(String(error));
+      setSaveError(error instanceof Error ? error.message : String(error));
       return false;
     } finally {
       setSaving(false);
