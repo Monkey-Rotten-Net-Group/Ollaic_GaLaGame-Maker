@@ -68,6 +68,7 @@ interface FullScreenWorldlineProps {
   onOpenSceneManager?: () => void;
   onDeleteNode?: (nodeId: string) => void;
   onJumpToIndex?: (index: number) => void;
+  active?: boolean;
 }
 
 export function FullScreenWorldline({
@@ -87,20 +88,26 @@ export function FullScreenWorldline({
   onOpenSceneManager,
   onDeleteNode,
   onJumpToIndex,
+  active = true,
 }: FullScreenWorldlineProps) {
   const { visibleNodes, machineCommentCount, showMachineComments, toggleMachineComments } = useIndexNodes(nodes);
   const [ctxMenu, setCtxMenu] = useState<{ sceneName: string; x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState(1);
 
-  // Close context menu on click outside
+  // Close context menu when view deactivates or user clicks outside
   useEffect(() => {
+    if (!active) {
+      setCtxMenu(null);
+      return;
+    }
     if (!ctxMenu) return;
     const close = () => setCtxMenu(null);
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
-  }, [ctxMenu]);
+  }, [active, ctxMenu]);
 
   useEffect(() => {
+    if (!active) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return;
@@ -110,7 +117,7 @@ export function FullScreenWorldline({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, ctxMenu]);
+  }, [active, onClose, ctxMenu]);
 
   return (
     <div className="flex h-full flex-col bg-surface-container-lowest">

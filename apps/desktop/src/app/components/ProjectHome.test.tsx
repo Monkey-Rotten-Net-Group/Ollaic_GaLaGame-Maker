@@ -11,6 +11,12 @@ import {
   openProject,
 } from '../lib/webgal-ipc';
 import { saveProjectMemory } from '../lib/project-memory';
+import {
+  createCompletedOnboardingState,
+  loadOnboardingState,
+  ONBOARDING_STORAGE_KEY,
+  saveOnboardingState,
+} from '../lib/onboarding-state';
 
 vi.mock('../lib/webgal-ipc');
 vi.mock('../lib/project-memory');
@@ -53,6 +59,7 @@ const projects: Project[] = [
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('webgal-projects', JSON.stringify(projects));
+  saveOnboardingState(createCompletedOnboardingState());
   vi.clearAllMocks();
   vi.mocked(isTauri).mockReturnValue(false);
   vi.mocked(saveProjectMemory).mockResolvedValue(undefined);
@@ -331,5 +338,24 @@ describe('M3 project home', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('无法打开项目');
     await user.click(screen.getByRole('button', { name: '关闭错误提示' }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('auto-starts onboarding on first launch and persists completion across remounts', async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+    const firstRender = render(<ProjectHome />);
+
+    expect(screen.getByRole('dialog', { name: '欢迎使用 Ollaic' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '下一步' }));
+    expect(screen.getByRole('dialog', { name: '创建或打开项目' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '跳过' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(loadOnboardingState().home).toBe('skipped');
+    expect(loadOnboardingState().workspace).toBe('pending');
+
+    firstRender.unmount();
+    render(<ProjectHome />);
+    expect(screen.queryByRole('dialog', { name: '欢迎使用 Ollaic' })).not.toBeInTheDocument();
   });
 });

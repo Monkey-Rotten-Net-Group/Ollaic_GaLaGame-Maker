@@ -117,11 +117,13 @@ export function FlowBoardView({
   onClose,
   embedded = false,
   blocked = false,
+  active = true,
 }: FlowBoardProps & {
   controller: ReturnType<typeof useFlowRunController>;
   onClose?: () => void;
   embedded?: boolean;
   blocked?: boolean;
+  active?: boolean;
 }) {
   const {
     state,
@@ -237,8 +239,8 @@ export function FlowBoardView({
   const inspectorOpen = Boolean(selectedStep || selectedScene);
 
   useEffect(() => {
-    onInspectorOpenChange?.(inspectorOpen);
-  }, [inspectorOpen, onInspectorOpenChange]);
+    onInspectorOpenChange?.(active && inspectorOpen);
+  }, [active, inspectorOpen, onInspectorOpenChange]);
 
   useEffect(
     () => () => {
@@ -254,7 +256,9 @@ export function FlowBoardView({
   }, [claimSidebarToken]);
 
   useEffect(() => {
-    const modal = Boolean(inspectorOpen && (embedded || !wideInspector));
+    const modal = Boolean(
+      active && inspectorOpen && (embedded || !wideInspector),
+    );
     const surfaces = [
       headerRef.current,
       workspaceRef.current,
@@ -265,13 +269,14 @@ export function FlowBoardView({
     surfaces.forEach((element) => element?.toggleAttribute("inert", modal));
     return () =>
       surfaces.forEach((element) => element?.removeAttribute("inert"));
-  }, [inspectorOpen, wideInspector, embedded]);
+  }, [active, inspectorOpen, wideInspector, embedded]);
 
   useEffect(() => {
-    if (state.runStatus !== "running") return;
+    if (!active || state.runStatus !== "running") return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [state.runStatus]);
+  }, [active, state.runStatus]);
 
   const openInspector = useCallback(
     (stepId: string) => {

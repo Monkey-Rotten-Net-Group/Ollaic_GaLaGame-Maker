@@ -61,10 +61,11 @@ test('global navigation preserves the unsaved-edit confirmation', async ({ page 
 
 test('scene selector and file menu remain keyboard accessible', async ({ page }) => {
   await openFlowBoard(page, { width: 1440, height: 900 }, 'draft');
-  const scenes = page.getByLabel('当前场景文件');
-  await expect(scenes.getByRole('option')).toHaveCount(2);
-  await scenes.selectOption('chapter2.txt');
-  await expect(scenes).toHaveValue('chapter2.txt');
+  const scenes = page.getByRole('button', { name: '当前场景文件' });
+  await scenes.click();
+  await expect(page.getByRole('menuitem')).toHaveCount(2);
+  await page.getByRole('menuitem', { name: /chapter2\.txt/ }).click();
+  await expect(scenes).toContainText('chapter2.txt');
   await page.getByRole('button', { name: '文件与编辑操作' }).click();
   await expect(page.getByRole('menuitem', { name: '脚本源码' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -110,7 +111,10 @@ test('editor toolbar labels stay on one line at desktop widths', async ({ page }
           if (!element.getBoundingClientRect().width) return false;
           const range = document.createRange();
           range.selectNodeContents(element);
-          return range.getClientRects().length > 1;
+          const lineTops = new Set(
+            [...range.getClientRects()].map((rect) => Math.round(rect.top)),
+          );
+          return lineTops.size > 1;
         })
         .map((element) => element.textContent),
     );

@@ -87,3 +87,36 @@ it('keeps file commands, snapshots, source view and autosave reachable in the ov
   await user.click(screen.getByRole('menuitemcheckbox', { name: '自动保存' }));
   expect(onAutoSaveChange).toHaveBeenCalledWith(false);
 });
+
+it('exposes onboarding replay in the overflow menu when wired', async () => {
+  const user = userEvent.setup();
+  const onReplayOnboarding = vi.fn();
+  render(
+    <MemoryRouter>
+      <OllaicTopBar projectId="project" onReplayOnboarding={onReplayOnboarding} />
+    </MemoryRouter>,
+  );
+  await user.click(screen.getByRole('button', { name: '文件与编辑操作' }));
+  await user.click(screen.getByRole('menuitem', { name: '操作指引' }));
+  expect(onReplayOnboarding).toHaveBeenCalledTimes(1);
+});
+
+it('switches scenes using the rounded scene dropdown menu', async () => {
+  const user = userEvent.setup();
+  const onSelectFile = vi.fn();
+  render(
+    <MemoryRouter>
+      <OllaicTopBar
+        projectId="project"
+        currentFile="start.txt"
+        scenes={['start.txt', 'chapter2.txt']}
+        onSelectFile={onSelectFile}
+      />
+    </MemoryRouter>,
+  );
+  const trigger = screen.getByRole('button', { name: '当前场景文件' });
+  expect(trigger).toHaveTextContent('start.txt');
+  await user.click(trigger);
+  await user.click(screen.getByRole('menuitem', { name: 'chapter2.txt' }));
+  expect(onSelectFile).toHaveBeenCalledWith('chapter2.txt');
+});

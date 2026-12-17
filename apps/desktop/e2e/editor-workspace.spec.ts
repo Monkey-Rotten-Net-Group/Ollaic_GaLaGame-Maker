@@ -291,7 +291,8 @@ test('scoped scene production saves current and cached drafts before starting', 
   await page.getByRole('menuitem', { name: '脚本源码', exact: true }).click();
   await page.getByLabel('WebGAL 脚本编辑器').fill('林夏:第一场景的未保存修改。;');
   await page.getByRole('button', { name: '应用更改', exact: true }).click();
-  await page.getByLabel('当前场景文件').selectOption('chapter2.txt');
+  await page.getByRole('button', { name: '当前场景文件' }).click();
+  await page.getByRole('menuitem', { name: /chapter2\.txt/ }).click();
   await page.getByRole('button', { name: '文件与编辑操作' }).click();
   await page.getByRole('menuitem', { name: '脚本源码', exact: true }).click();
   await page.getByLabel('WebGAL 脚本编辑器').fill('林夏:第二场景的未保存修改。;');

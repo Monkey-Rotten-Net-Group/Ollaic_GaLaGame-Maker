@@ -36,7 +36,11 @@ import { AppSettingsDialog, loadAppSettings } from './AppSettingsDialog';
 import { saveAppTheme, type AppSettings } from '../lib/app-settings';
 import { saveProjectMemory } from '../lib/project-memory';
 import { clearLastPosition, readLastPosition, summarizeLastPosition } from '../lib/last-position';
+import { clearActiveOnboardingSession } from '../lib/onboarding-session';
+import { HOME_ONBOARDING_STEPS } from '../lib/onboarding-steps';
+import { preloadStoryEditor } from '../lib/route-preload';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
+import { OnboardingTourHost } from './OnboardingTour';
 import './ProjectHome.css';
 
 export interface Project {
@@ -191,6 +195,11 @@ export function ProjectHome() {
 
   // Settings modals
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
+  const [onboardingReplayToken, setOnboardingReplayToken] = useState(0);
+
+  useEffect(() => {
+    clearActiveOnboardingSession('workspace');
+  }, []);
 
   // Quick Hidden File Input for Direct Card Cover Upload
   const coverTargetProjectIdRef = useRef<string | null>(null);
@@ -692,6 +701,8 @@ export function ProjectHome() {
                 type="button"
                 className="ph-action-pill"
                 aria-label="新建项目"
+                data-onboarding="home-create-project"
+                onPointerEnter={preloadStoryEditor}
                 onClick={() => {
                   setCreateError('');
                   setCreateOpen(true);
@@ -707,6 +718,7 @@ export function ProjectHome() {
             type="button"
             className="ph-action-pill"
             aria-label="设置"
+            data-onboarding="home-settings"
             onClick={() => setAppSettingsOpen(true)}
           >
             <Settings size={13} />
@@ -732,6 +744,7 @@ export function ProjectHome() {
           <section
             className={`ph-hero-card ${featuredProject.coverImage ? '' : 'ph-hero-card--plain'}`}
             aria-label="项目详情"
+            data-onboarding={singleProjectMode ? 'home-project-shelf' : undefined}
           >
             {featuredProject.coverImage && (
               <div className="ph-hero-visual">
@@ -761,6 +774,8 @@ export function ProjectHome() {
                 <button
                   type="button"
                   className="ph-ink-cta"
+                  onPointerEnter={preloadStoryEditor}
+                  onFocus={preloadStoryEditor}
                   onClick={() => void handleOpenProjectCard(featuredProject)}
                 >
                   <Play size={12} fill="currentColor" />
@@ -816,7 +831,11 @@ export function ProjectHome() {
         )}
 
         {/* 3. Bottom Works Gallery Shelf (支持自定义封面 + 恢复作品简介 description) */}
-        <section className="ph-shelf" aria-label="作品列表">
+        <section
+          className="ph-shelf"
+          aria-label="作品列表"
+          data-onboarding={singleProjectMode ? undefined : 'home-project-shelf'}
+        >
           {showCards && (
             <div className="ph-shelf-bar">
               <div className="ph-shelf-bar__left">
@@ -913,6 +932,8 @@ export function ProjectHome() {
                     type="button"
                     className="ph-ink-cta"
                     aria-label="新建项目"
+                    data-onboarding="home-create-project"
+                    onPointerEnter={preloadStoryEditor}
                     onClick={() => {
                       setCreateError('');
                       setCreateOpen(true);
@@ -953,7 +974,9 @@ export function ProjectHome() {
                       className="ph-card__open-btn"
                       aria-label={`打开项目 ${project.name}`}
                       disabled={isTrashed}
+                      onPointerEnter={preloadStoryEditor}
                       onFocus={() => {
+                        preloadStoryEditor();
                         if (!isTrashed) setSelectedProjectId(project.id);
                       }}
                       onClick={() => void handleOpenProjectCard(project)}
@@ -1307,10 +1330,22 @@ export function ProjectHome() {
         open={appSettingsOpen}
         mode="home"
         onClose={() => setAppSettingsOpen(false)}
+        onReplayOnboarding={() => {
+          setAppSettingsOpen(false);
+          setOnboardingReplayToken((token) => token + 1);
+        }}
         onSaved={(settings) => {
           setSeedColor(settings.seedColor);
           setTheme(settings.theme);
         }}
+      />
+      <OnboardingTourHost
+        phase="home"
+        steps={HOME_ONBOARDING_STEPS}
+        layoutKey={`${libraryEmpty}:${singleProjectMode}`}
+        enabled={!createOpen && !editingProject && !appSettingsOpen}
+        replayToken={onboardingReplayToken}
+        finishLabel="开始创作"
       />
       {confirmDialog}
     </div>
