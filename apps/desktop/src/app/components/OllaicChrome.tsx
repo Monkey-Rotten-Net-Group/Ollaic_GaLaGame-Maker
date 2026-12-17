@@ -3,6 +3,7 @@ import type * as React from 'react';
 import {
   BookOpen,
   Boxes,
+  Check,
   ChevronDown,
   Cloud,
   CloudOff,
@@ -62,6 +63,7 @@ export interface OllaicTopBarProps {
   // Workspace navigation
   activeView?: OllaicActiveView;
   onViewChange?: (view: OllaicActiveView) => void;
+  onViewIntent?: (view: OllaicActiveView) => void;
 
   // Search
   searchValue?: string;
@@ -78,6 +80,7 @@ export interface OllaicTopBarProps {
   previewActive?: boolean;
   onPublish?: () => void;
   onSettings?: () => void;
+  onReplayOnboarding?: () => void;
 
   // Side Panel Toggle
   agentOpen?: boolean;
@@ -125,6 +128,7 @@ export function OllaicTopBar({
   onRedo,
   activeView = 'editor',
   onViewChange,
+  onViewIntent,
   onRun,
   previewActive = false,
   onPublish,
@@ -135,6 +139,7 @@ export function OllaicTopBar({
   saveStatus = 'idle',
   isDirty = false,
   onSettings,
+  onReplayOnboarding,
   agentOpen,
   agentBusy,
   onToggleAgent,
@@ -185,26 +190,55 @@ export function OllaicTopBar({
           <span className="text-muted-foreground/50 text-xs select-none">/</span>
 
           {currentFile ? (
-            <div className="flex items-center gap-1">
-              <div className="relative flex items-center">
-                <FileText className="pointer-events-none absolute left-2 size-3 text-muted-foreground opacity-70" />
-                <select
-                  aria-label="当前场景文件"
-                  value={currentFile}
-                  disabled={fileDisabled}
-                  onChange={(e) => onSelectFile?.(e.target.value)}
-                  className="h-7 max-w-32 sm:max-w-40 rounded-lg border border-border/80 bg-surface-container-low pl-6 pr-5 text-xs font-semibold text-foreground hover:bg-surface-container transition-colors cursor-pointer appearance-none truncate"
-                >
-                  {(scenes && scenes.length > 0 ? scenes : [currentFile]).map((scene) => (
-                    <option key={scene} value={scene}>
-                      {sceneHeaders?.[scene]?.chapter || sceneHeaders?.[scene]?.outline
-                        ? `${sceneDisplayName(scene, sceneHeaders[scene])} · ${scene}`
-                        : scene}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-1 size-3 text-muted-foreground opacity-70" />
-              </div>
+            <div className="flex min-w-0 items-center gap-1">
+              {(() => {
+                const sceneList = scenes && scenes.length > 0 ? scenes : [currentFile];
+                const formatSceneLabel = (scene: string) =>
+                  sceneHeaders?.[scene]?.chapter || sceneHeaders?.[scene]?.outline
+                    ? `${sceneDisplayName(scene, sceneHeaders[scene])} · ${scene}`
+                    : scene;
+                const currentLabel = formatSceneLabel(currentFile);
+                return (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="当前场景文件"
+                        disabled={fileDisabled}
+                        title={currentLabel}
+                        className="ollaic-scene-trigger group flex h-7 min-w-0 max-w-36 sm:max-w-44 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border/80 bg-surface-container-low px-2.5 text-xs font-semibold text-foreground hover:bg-surface-container hover:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <FileText className="size-3 shrink-0 text-muted-foreground/75" />
+                        <span className="min-w-0 truncate">{currentLabel}</span>
+                        <ChevronDown className="size-3 shrink-0 text-muted-foreground/75 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="start"
+                      className="min-w-44 max-w-64 max-h-72 overflow-y-auto"
+                    >
+                      {sceneList.map((scene) => {
+                        const label = formatSceneLabel(scene);
+                        const active = scene === currentFile;
+                        return (
+                          <DropdownMenuItem
+                            key={scene}
+                            onSelect={() => onSelectFile?.(scene)}
+                            className={`flex items-center justify-between gap-2 text-xs font-medium ${
+                              active
+                                ? 'bg-primary/12 font-bold text-primary focus:bg-primary/16 focus:text-primary'
+                                : ''
+                            }`}
+                          >
+                            <span className="truncate">{label}</span>
+                            {active && <Check className="size-3.5 shrink-0 text-primary" />}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                );
+              })()}
 
               {onOpenSceneManager && (
                 <button
@@ -257,17 +291,21 @@ export function OllaicTopBar({
       <div className="ollaic-topbar-end flex items-center gap-2">
         {/* Global search */}
         {onSearchChange && (
-          <div className="relative hidden items-center md:flex">
-            <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground opacity-70" />
+          <div className="hidden h-7 w-36 xl:w-48 2xl:w-52 items-center gap-1.5 rounded-xl border border-border/80 bg-surface-container-low px-2.5 transition-all focus-within:bg-surface-container-lowest focus-within:border-primary/50 focus-within:ring-1 focus-within:ring-primary/20 md:flex">
+            <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground/60" />
             <input
               type="text"
               value={searchValue ?? ''}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={searchPlaceholder ?? '搜索台词 / 指令...'}
-              className="h-7 w-28 2xl:w-44 rounded-lg border border-border/80 bg-surface-container-low pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:bg-surface-container-lowest focus:border-primary/50 focus:ring-1 focus:ring-primary/20 transition-all outline-none"
+              className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/50 outline-none"
               aria-label="全局搜索"
             />
-            <kbd className="pointer-events-none absolute right-1.5 text-[9px] font-mono text-muted-foreground opacity-60">{modKey}K</kbd>
+            {!searchValue && (
+              <kbd className="pointer-events-none shrink-0 rounded border border-border/70 bg-surface-container/80 px-1 py-0.5 font-mono text-[9px] leading-none text-muted-foreground/65 select-none">
+                {modKey}K
+              </kbd>
+            )}
           </div>
         )}
 
@@ -321,6 +359,7 @@ export function OllaicTopBar({
           <button
             type="button"
             onClick={onRun}
+            data-onboarding="workspace-preview"
             className={`flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all ${
               previewActive
                 ? 'bg-primary/15 text-primary border-primary/30 font-semibold'
@@ -340,6 +379,7 @@ export function OllaicTopBar({
           <button
             type="button"
             onClick={onPublish}
+            data-onboarding="workspace-publish"
             className="flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-surface-container-low px-2.5 text-xs font-medium text-foreground transition-all hover:bg-surface-container"
             aria-label="打包发布"
             title="打包发布 WebGAL 独立运行包"
@@ -349,7 +389,7 @@ export function OllaicTopBar({
           </button>
         )}
 
-        {(onImport || onExport || onSnapshots || onToggleScript || onAutoSaveChange || onScriptViewChange) && (
+        {(onImport || onExport || onSnapshots || onToggleScript || onAutoSaveChange || onScriptViewChange || onReplayOnboarding) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" className="ollaic-icon-button px-2 text-xs" aria-label="文件与编辑操作">更多</button>
@@ -369,6 +409,7 @@ export function OllaicTopBar({
               </>}
               {!onScriptViewChange && onToggleScript && <DropdownMenuItem disabled={fileDisabled} onSelect={onToggleScript}>{scriptMode ? '返回剧本视图' : '编辑源码'}</DropdownMenuItem>}
               {onAutoSaveChange && <DropdownMenuCheckboxItem checked={autoSave} onCheckedChange={onAutoSaveChange}>自动保存</DropdownMenuCheckboxItem>}
+              {onReplayOnboarding && <DropdownMenuItem onSelect={onReplayOnboarding}>操作指引</DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -378,6 +419,7 @@ export function OllaicTopBar({
           <button
             type="button"
             onClick={onSettings}
+            data-onboarding="workspace-settings"
             className="ollaic-icon-button h-7 w-7 text-muted-foreground hover:text-foreground"
             aria-label="设置"
             title="应用偏好设置"
@@ -391,6 +433,7 @@ export function OllaicTopBar({
           <button
             type="button"
             onClick={onToggleAgent}
+            data-onboarding="workspace-agent-toggle"
             className={`ollaic-icon-button relative h-7 w-7 ${
               agentOpen ? 'bg-primary/12 text-primary font-semibold' : 'text-muted-foreground hover:text-foreground'
             }`}
@@ -409,12 +452,19 @@ export function OllaicTopBar({
         )}
       </div>
       {projectId && (
-        <nav className="ollaic-workspace-navigation" aria-label="工作区视图切换">
+        <nav
+          className="ollaic-workspace-navigation"
+          aria-label="工作区视图切换"
+          data-onboarding="workspace-nav"
+        >
           {WORKSPACE_VIEWS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
+              data-onboarding={`workspace-nav-${id}`}
               onClick={() => onViewChange?.(id)}
+              onPointerEnter={() => onViewIntent?.(id)}
+              onFocus={() => onViewIntent?.(id)}
               aria-label={label}
               aria-current={activeView === id ? 'page' : undefined}
               className="ollaic-view-tab"

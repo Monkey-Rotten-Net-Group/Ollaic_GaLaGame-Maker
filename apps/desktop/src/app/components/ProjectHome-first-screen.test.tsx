@@ -6,6 +6,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { ProjectHome, type Project } from './ProjectHome';
 import { openProject } from '../lib/webgal-ipc';
 import { writeLastPosition } from '../lib/last-position';
+import { createCompletedOnboardingState, saveOnboardingState } from '../lib/onboarding-state';
 
 vi.mock('../lib/webgal-ipc');
 vi.mock('../lib/project-memory');
@@ -33,6 +34,7 @@ function storeProjects(list: Project[]) {
 
 beforeEach(() => {
   localStorage.clear();
+  saveOnboardingState(createCompletedOnboardingState());
   vi.clearAllMocks();
   vi.mocked(isTauri).mockReturnValue(false);
   vi.mocked(open).mockResolvedValue(null);

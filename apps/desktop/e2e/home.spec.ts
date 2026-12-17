@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { seedCompletedOnboarding } from './fixtures/editor';
 
 test.beforeEach(async ({ page }) => {
   await page.route('https://fonts.googleapis.com/**', (route) => route.abort());
   await page.route('https://fonts.gstatic.com/**', (route) => route.abort());
+  await seedCompletedOnboarding(page);
 });
 
 test('project home renders creation entry points', async ({ page }) => {

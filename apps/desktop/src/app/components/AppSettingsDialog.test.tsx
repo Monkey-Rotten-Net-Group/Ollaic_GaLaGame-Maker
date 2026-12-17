@@ -136,4 +136,18 @@ describe('application settings configuration ownership', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('offers an onboarding replay trigger in general settings only when provided', async () => {
+    const user = userEvent.setup();
+    const onReplay = vi.fn();
+    const view = render(<AppSettingsDialog open onClose={vi.fn()} initialTab="general" />);
+    await waitFor(() => expect(screen.getByText('WebGAL 运行时引擎')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: '重新查看操作指引' })).not.toBeInTheDocument();
+
+    view.rerender(
+      <AppSettingsDialog open onClose={vi.fn()} initialTab="general" onReplayOnboarding={onReplay} />,
+    );
+    await user.click(screen.getByRole('button', { name: '重新查看操作指引' }));
+    expect(onReplay).toHaveBeenCalledTimes(1);
+  });
 });

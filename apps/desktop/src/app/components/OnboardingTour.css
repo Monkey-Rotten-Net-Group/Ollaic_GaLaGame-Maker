@@ -1,0 +1,228 @@
+.ollaic-onboarding-layer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ol-z-onboarding, 80);
+  pointer-events: auto;
+}
+
+.ollaic-onboarding-scrim {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ollaic-onboarding-scrim-fill {
+  fill: rgba(18, 16, 23, 0.5);
+}
+
+.dark .ollaic-onboarding-scrim-fill {
+  fill: rgba(0, 0, 0, 0.62);
+}
+
+@keyframes ollaic-onboarding-ring-in {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ollaic-onboarding-ring {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border-radius: 12px;
+  border: 2px solid var(--primary);
+  box-shadow: var(--ol-shadow-halo);
+  will-change: transform, opacity;
+  animation: ollaic-onboarding-ring-in var(--ol-duration-fast) ease-out;
+}
+
+.ollaic-onboarding-card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 396px;
+  max-width: calc(100vw - 2rem);
+  background: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--ol-radius-xl, 16px);
+  box-shadow: var(--ol-shadow-floating);
+  padding: 18px 20px 16px;
+  outline: none;
+  will-change: transform;
+}
+
+.ollaic-onboarding-card.is-animated {
+  transition: transform var(--ol-duration-base) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ollaic-onboarding-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ollaic-onboarding-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+
+.ollaic-onboarding-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--ol-radius-md, 8px);
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    background-color var(--ol-duration-fast) ease,
+    color var(--ol-duration-fast) ease;
+}
+
+.ollaic-onboarding-close:hover {
+  background: var(--surface-container);
+  color: var(--foreground);
+}
+
+.ollaic-onboarding-desc {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+
+.ollaic-onboarding-footer {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ollaic-onboarding-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.ollaic-onboarding-counter {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ollaic-onboarding-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ollaic-onboarding-bar {
+  width: 52px;
+  height: 4px;
+  border-radius: var(--ol-radius-full, 999px);
+  background: var(--border);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.ollaic-onboarding-bar-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transform-origin: left center;
+  transition: transform var(--ol-duration-base) ease;
+}
+
+.ollaic-onboarding-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ol-radius-full, 999px);
+  background: var(--border);
+  transition:
+    width var(--ol-duration-fast) ease,
+    background-color var(--ol-duration-fast) ease;
+}
+
+.ollaic-onboarding-dot.is-active {
+  width: 16px;
+  background: var(--primary);
+}
+
+.ollaic-onboarding-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ollaic-onboarding-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--ol-radius-md, 8px);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--ol-duration-fast) ease,
+    color var(--ol-duration-fast) ease,
+    opacity var(--ol-duration-fast) ease;
+}
+
+.ollaic-onboarding-btn--ghost {
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.ollaic-onboarding-btn--ghost:hover {
+  background: var(--surface-container);
+  color: var(--foreground);
+}
+
+.ollaic-onboarding-btn--secondary {
+  border: 1px solid var(--border);
+  background: var(--surface-container-low);
+  color: var(--foreground);
+}
+
+.ollaic-onboarding-btn--secondary:hover {
+  background: var(--surface-container);
+}
+
+.ollaic-onboarding-btn--primary {
+  border: none;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.ollaic-onboarding-btn--primary:hover {
+  opacity: 0.92;
+}

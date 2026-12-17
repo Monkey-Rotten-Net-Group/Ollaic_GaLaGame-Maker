@@ -9,6 +9,7 @@
 - **自动保存间隔**:关闭 / 15s / 30s / 60s / 2min。
 - **语言**:简体中文(英文待加入)。
 - **主题**:暗色(亮色待加入)。
+- **操作指引重看**：在「常规设置 / 常规工程」标签页提供「重新查看操作指引」按钮，可随时重新启动当前界面的新手引导（持久化键 `ollaic-onboarding-v1`）。
 - 链接到独立的 [AI 设置](../ai/providers.md)。
 
 ## 运行时管理
@@ -25,5 +26,7 @@
 
 ## 相关源码
 - `apps/desktop/src/app/components/AppSettingsDialog.tsx`
+- `apps/desktop/src/app/components/OnboardingTour.tsx`
+- `apps/desktop/src/app/lib/onboarding-state.ts`
 - `apps/desktop/src/app/lib/webgal-ipc.ts`(`getRuntimeInfo` / `installRuntime`)
 - `apps/desktop/src/styles/theme.css`

@@ -16,6 +16,7 @@ import {
   Image,
   Volume2,
   Bot,
+  Compass,
 } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { getRuntimeInfo, installRuntime, type RuntimeInfo } from '../lib/webgal-ipc';
@@ -80,6 +81,7 @@ interface Props {
   mode?: 'home' | 'editor';
   initialTab?: string;
   onApplyRuntimeTemplateDir?: (dir: string) => Promise<void> | void;
+  onReplayOnboarding?: () => void;
 }
 
 export function AppSettingsDialog({
@@ -89,6 +91,7 @@ export function AppSettingsDialog({
   mode = 'editor',
   initialTab,
   onApplyRuntimeTemplateDir,
+  onReplayOnboarding,
 }: Props) {
   const resolveInitialTab = (tab?: string): SettingsTab => {
     if (!tab) return 'appearance';
@@ -570,6 +573,25 @@ export function AppSettingsDialog({
                   </div>
                 )}
               </div>
+
+              {onReplayOnboarding && (
+                <div className="pt-3 border-t border-border flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold">操作指引</div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      重新浏览当前界面的核心功能与操作步骤
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onReplayOnboarding}
+                    className="shrink-0 px-3 py-2 rounded-md bg-secondary hover:bg-secondary/70 transition-colors border border-border text-xs font-medium flex items-center gap-1.5"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>重新查看操作指引</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

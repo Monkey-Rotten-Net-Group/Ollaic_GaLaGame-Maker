@@ -712,7 +712,8 @@
     .ollaic-topbar-start > button .font-display-family {
       display: none;
     }
-    .ollaic-project-context select {
+    .ollaic-project-context select,
+    .ollaic-project-context .ollaic-scene-trigger {
       max-width: 100px;
     }
     .ollaic-topbar-end {

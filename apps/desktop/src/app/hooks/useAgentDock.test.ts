@@ -105,4 +105,25 @@ describe('useAgentDock', () => {
     expect(result.current.agentDockVisible).toBe(true);
     expect(result.current.claimSidebarToken).toBe(0);
   });
+
+  it('opens idempotently and claims the narrow sidebar via openAgent', () => {
+    stubViewport(1100);
+    const onClaimSidebar = vi.fn();
+    const { result, rerender } = renderHook(
+      (input: { sidePanelOpen: boolean }) => useAgentDock({ ...input, onClaimSidebar }),
+      { initialProps: { sidePanelOpen: true } },
+    );
+
+    act(() => result.current.openAgent());
+    expect(result.current.agentOpen).toBe(true);
+    expect(onClaimSidebar).toHaveBeenCalledTimes(1);
+    expect(result.current.claimSidebarToken).toBe(1);
+    rerender({ sidePanelOpen: false });
+    expect(result.current.agentDockVisible).toBe(true);
+
+    // Calling openAgent again keeps the dock open instead of closing it.
+    act(() => result.current.openAgent());
+    expect(result.current.agentOpen).toBe(true);
+    expect(result.current.agentDockVisible).toBe(true);
+  });
 });
