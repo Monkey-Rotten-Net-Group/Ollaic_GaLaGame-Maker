@@ -153,4 +153,51 @@ describe('SceneWorkReview', () => {
     expect(await screen.findByText(/本场还没有剧本/)).toBeInTheDocument();
     expect(screen.getByText('站台上的风很冷。')).toBeInTheDocument();
   });
+
+  it('preserves drafts without reloading when saving fails', async () => {
+    const { readFileText } = await import('../../lib/webgal-ipc');
+    vi.mocked(readFileText).mockClear();
+    const user = userEvent.setup();
+    const onEditLine = vi.fn(async () => {
+      throw new Error('保存当前场景未保存修改失败，已取消本次编辑');
+    });
+    const props = renderReview({ onEditLine });
+
+    const line = await screen.findByDisplayValue('站台上的风很冷。');
+    expect(readFileText).toHaveBeenCalledTimes(1);
+
+    await user.clear(line);
+    await user.type(line, '风停了。');
+    await user.click(screen.getByRole('button', { name: /保存修改/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '保存失败：保存当前场景未保存修改失败，已取消本次编辑',
+    );
+    expect(screen.getByDisplayValue('风停了。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /保存修改（1 处）/ })).toBeInTheDocument();
+    expect(readFileText).toHaveBeenCalledTimes(1);
+    expect(props.onPlayFromLine).not.toHaveBeenCalled();
+  });
+
+  it('preserves drafts and skips play when saving fails before playing', async () => {
+    const { readFileText } = await import('../../lib/webgal-ipc');
+    vi.mocked(readFileText).mockClear();
+    const user = userEvent.setup();
+    const onEditLine = vi.fn(async () => {
+      throw new Error('保存当前场景未保存修改失败，已取消本次编辑');
+    });
+    const props = renderReview({ onEditLine });
+
+    const line = await screen.findByDisplayValue('……');
+    await user.clear(line);
+    await user.type(line, '我改了这一句');
+    await user.click(screen.getByRole('button', { name: '从此句试玩：第 2 行' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '保存失败：保存当前场景未保存修改失败，已取消本次编辑',
+    );
+    expect(screen.getByDisplayValue('我改了这一句')).toBeInTheDocument();
+    expect(readFileText).toHaveBeenCalledTimes(1);
+    expect(props.onPlayFromLine).not.toHaveBeenCalled();
+  });
 });

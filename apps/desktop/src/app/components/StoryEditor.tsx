@@ -63,6 +63,7 @@ import { useSceneGraphIndex } from './story-editor/useSceneGraphIndex';
 import { useProjectSnapshots } from './story-editor/useProjectSnapshots';
 import { useProjectExport } from './story-editor/useProjectExport';
 import { getProjectEditorCommitCoordinator } from './story-editor/editor-commit-coordinator';
+import { editSceneLineInProject } from './story-editor/edit-scene-line';
 
 // Fixed auto-save cadence (ms). Auto-save is toggled on/off from the top-bar
 // switch; there is no user-configurable interval.
@@ -902,22 +903,41 @@ export function StoryEditor() {
   }, [currentSceneName, dirtyRef, handleSave, preferredDockLayout, recordPosition, runtimePreview]);
 
   // Edit one line of a scene file from the workflow node review.
-  const editSceneLine = useCallback(async (sceneFile: string, nodeIndex: number, text: string) => {
-    if (!projectPath) return;
-    if (sceneFile === currentSceneName && dirtyRef.current && !(await handleSave())) return;
-    const scenePath = await getScenePath(projectPath, sceneFile);
-    const loaded = await loadScene(scenePath);
-    const target = loaded[nodeIndex];
-    if (!target || (target.type !== 'dialogue' && target.type !== 'narrator')) return;
-    const next = loaded.map((node, index) => (index === nodeIndex ? { ...node, content: text } : node));
-    await saveScene(scenePath, next);
-    await markHandSaved(sceneFile);
-    if (sceneFile === currentSceneName) {
-      setNodes(next);
-      setScriptSource(await serializeScene(next));
-      setDirty(false);
-    }
-  }, [currentSceneName, dirtyRef, handleSave, markHandSaved, projectPath, setDirty, setNodes, setScriptSource]);
+  const editSceneLine = useCallback(
+    async (sceneFile: string, nodeIndex: number, text: string) => {
+      await editSceneLineInProject(
+        {
+          projectPath,
+          currentSceneName,
+          isCurrentSceneDirty: () => dirtyRef.current,
+          saveCurrentScene: handleSave,
+          getScenePath,
+          loadScene,
+          saveScene,
+          markHandSaved,
+          serializeScene,
+          onCurrentSceneUpdated: (next, serialized) => {
+            setNodes(next);
+            setScriptSource(serialized);
+            setDirty(false);
+          },
+        },
+        sceneFile,
+        nodeIndex,
+        text,
+      );
+    },
+    [
+      currentSceneName,
+      dirtyRef,
+      handleSave,
+      markHandSaved,
+      projectPath,
+      setDirty,
+      setNodes,
+      setScriptSource,
+    ],
+  );
 
   const playTextDemo = useCallback(() => {
     const storyPlan = flow.plan;
