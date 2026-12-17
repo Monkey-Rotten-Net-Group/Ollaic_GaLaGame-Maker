@@ -27,6 +27,7 @@ export interface AgentDock {
   /** Increments each time the author opens the agent in a single-sidebar window. */
   claimSidebarToken: number;
   toggleAgent: () => void;
+  openAgent: () => void;
   closeAgent: () => void;
   togglePinned: () => void;
 }
@@ -74,18 +75,21 @@ export function useAgentDock({ sidePanelOpen, onClaimSidebar }: AgentDockInput):
     return () => media.removeEventListener('change', update);
   }, []);
 
+  const openAgent = useCallback(() => {
+    setAgentOpen(true);
+    if (singleSidebar) {
+      setClaimSidebarToken((token) => token + 1);
+      if (sidePanelOpen) onClaimSidebar?.();
+    }
+  }, [onClaimSidebar, sidePanelOpen, singleSidebar]);
+
   const toggleAgent = useCallback(() => {
     if (agentOpen) {
       setAgentOpen(false);
       return;
     }
-    setAgentOpen(true);
-    if (singleSidebar) {
-      // One claim per open: a hidden panel must not keep dismissing the others.
-      setClaimSidebarToken((token) => token + 1);
-      if (sidePanelOpen) onClaimSidebar?.();
-    }
-  }, [agentOpen, onClaimSidebar, sidePanelOpen, singleSidebar]);
+    openAgent();
+  }, [agentOpen, openAgent]);
   const closeAgent = useCallback(() => setAgentOpen(false), []);
 
   const togglePinned = useCallback(() => {
@@ -101,6 +105,7 @@ export function useAgentDock({ sidePanelOpen, onClaimSidebar }: AgentDockInput):
     agentDockVisible: agentOpen && !(singleSidebar && sidePanelOpen),
     claimSidebarToken,
     toggleAgent,
+    openAgent,
     closeAgent,
     togglePinned,
   };

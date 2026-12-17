@@ -74,7 +74,10 @@ import type { WebGalNode } from '../lib/webgal-types';
 import { listCharacters } from '../lib/character-ipc';
 import { CharacterPanel } from './CharacterPanel';
 import { OllaicTopBar } from './OllaicChrome';
+import { OnboardingTourHost } from './OnboardingTour';
 import { VoiceDubbingPanel } from './VoiceDubbingPanel';
+import { setActiveOnboardingSession } from '../lib/onboarding-session';
+import { WORKSPACE_ONBOARDING_STEPS, type OnboardingStep } from '../lib/onboarding-steps';
 
 type TabId = 'scene' | 'cg' | 'music' | 'character' | 'dubbing';
 type MusicCategory = 'bgm' | 'dubbing' | 'vocal';
@@ -325,7 +328,14 @@ export function AssetManager() {
   const [bgmReferences, setBgmReferences] = useState<{ filename: string; exists: boolean }[]>([]);
 
   // Real data state
-  const [projectPath, setProjectPath] = useState<string>('');
+  const [projectPath, setProjectPath] = useState<string>(() => {
+    if (!projectId) return '';
+    try {
+      return localStorage.getItem(`project-path-${projectId}`) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [assets, setAssets] = useState<AssetInfo[]>([]);
   const [allAssets, setAllAssets] = useState<AssetInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -353,10 +363,16 @@ export function AssetManager() {
   }, [projectPath, projectId]);
 
   useEffect(() => {
-    const path = localStorage.getItem(`project-path-${projectId}`);
-    if (path) {
-      setProjectPath(path);
-    } else {
+    let path = '';
+    if (projectId) {
+      try {
+        path = localStorage.getItem(`project-path-${projectId}`) ?? '';
+      } catch {
+        path = '';
+      }
+    }
+    setProjectPath(path);
+    if (!path) {
       setLoading(false);
     }
   }, [projectId]);
@@ -1198,6 +1214,45 @@ export function AssetManager() {
     setSelectedVoiceCard(null);
   }, [persistMetadata]);
 
+  const handleReplayOnboarding = useCallback(() => {
+    setAppSettingsOpen(false);
+    if (!projectId) return;
+    setActiveOnboardingSession({ phase: 'workspace', scopeKey: projectId, stepIndex: 0 });
+    navigate(`/editor/${projectId}`);
+  }, [navigate, projectId]);
+
+  const handleOnboardingStepEnter = useCallback(
+    (step: OnboardingStep): boolean => {
+      if (!step.workspaceView) {
+        return false;
+      }
+      if (step.workspaceView === 'assets') {
+        setActiveTab('scene');
+        return false;
+      }
+      if (step.workspaceView === 'assets-character') {
+        setActiveTab('character');
+        return false;
+      }
+      if (!projectId) return false;
+      if (step.workspaceView === 'workflow') {
+        navigate(`/editor/${projectId}?view=workflow`);
+        return true;
+      }
+      if (step.workspaceView === 'worldline') {
+        navigate(`/editor/${projectId}?view=worldline`);
+        return true;
+      }
+      navigate(`/editor/${projectId}`);
+      return true;
+    },
+    [navigate, projectId],
+  );
+
+  const handleOnboardingFinish = useCallback(() => {
+    if (projectId) navigate(`/editor/${projectId}`);
+  }, [navigate, projectId]);
+
   return (
     <div className="h-full story-shell">
       {confirmDialog}
@@ -1214,6 +1269,7 @@ export function AssetManager() {
         onRun={() => navigate(`/editor/${projectId}?action=preview`)}
         onPublish={() => navigate(`/editor/${projectId}?action=export`)}
         onSettings={() => setAppSettingsOpen(true)}
+        onReplayOnboarding={handleReplayOnboarding}
         agentOpen={false}
         onToggleAgent={() => navigate(`/editor/${projectId}?action=agent`)}
       />
@@ -1230,7 +1286,10 @@ export function AssetManager() {
           {/* 1. Single-line Toolbar (Height 44px) */}
           <div className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-surface-container-low px-4 gap-3 select-none">
             {/* Left: Category Pills */}
-            <div className="flex items-center gap-1 overflow-x-auto py-0.5">
+            <div
+              className="flex items-center gap-1 overflow-x-auto py-0.5"
+              data-onboarding="workspace-assets-tabs"
+            >
               {tabConfig.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
@@ -1390,7 +1449,10 @@ export function AssetManager() {
                 />
               </div>
             ) : activeTab === 'character' ? (
-              <div className="flex-1 min-h-0 overflow-auto">
+              <div
+                className="flex-1 min-h-0 overflow-auto"
+                data-onboarding="workspace-assets-stage"
+              >
                 <CharacterPanel
                   projectPath={projectPath}
                   embedded
@@ -2357,6 +2419,18 @@ export function AssetManager() {
       <AppSettingsDialog
         open={appSettingsOpen}
         onClose={() => setAppSettingsOpen(false)}
+        onReplayOnboarding={handleReplayOnboarding}
+      />
+      <OnboardingTourHost
+        phase="workspace"
+        steps={WORKSPACE_ONBOARDING_STEPS}
+        autoStart={false}
+        scopeKey={projectId ?? 'default'}
+        layoutKey={activeTab}
+        enabled={Boolean(projectPath) && !appSettingsOpen}
+        onStepEnter={handleOnboardingStepEnter}
+        onFinish={handleOnboardingFinish}
+        finishLabel="开始创作"
       />
     </div>
   );

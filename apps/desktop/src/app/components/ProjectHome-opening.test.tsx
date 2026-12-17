@@ -4,6 +4,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectHome, type Project } from './ProjectHome';
 import { openProject, type ProjectInfo } from '../lib/webgal-ipc';
+import { createCompletedOnboardingState, saveOnboardingState } from '../lib/onboarding-state';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
 vi.mock('../lib/webgal-ipc');
@@ -50,6 +51,7 @@ describe.each(['card', 'folder'] as const)('ProjectHome pending %s opens', (entr
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.setItem('webgal-projects', JSON.stringify(projects));
+    saveOnboardingState(createCompletedOnboardingState());
     vi.mocked(openDialog).mockResolvedValue('/projects/A');
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });

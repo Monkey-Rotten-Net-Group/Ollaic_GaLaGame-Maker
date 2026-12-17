@@ -1,8 +1,38 @@
 import { expect, type Page } from '@playwright/test';
 
-export async function installEditorFixture(page: Page, viewport: { width: number; height: number }, mode: 'existing' | 'draft' = 'existing') {
+export interface EditorFixtureOptions {
+  onboardingCompleted?: boolean;
+}
+
+export async function seedCompletedOnboarding(page: Page) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('ollaic-onboarding-v1')) {
+      localStorage.setItem(
+        'ollaic-onboarding-v1',
+        JSON.stringify({ version: 1, home: 'completed', workspace: 'completed', updatedAt: null }),
+      );
+    }
+  });
+}
+
+export async function installEditorFixture(
+  page: Page,
+  viewport: { width: number; height: number },
+  mode: 'existing' | 'draft' = 'existing',
+  options: EditorFixtureOptions = {},
+) {
+  const onboardingCompleted = options.onboardingCompleted ?? true;
+  await page.route('https://fonts.googleapis.com/**', (route) => route.abort());
+  await page.route('https://fonts.gstatic.com/**', (route) => route.abort());
   await page.setViewportSize(viewport);
-  await page.addInitScript((mode) => {
+  await page.addInitScript(
+    ({ mode, onboardingCompleted }) => {
+      if (onboardingCompleted && !localStorage.getItem('ollaic-onboarding-v1')) {
+        localStorage.setItem(
+          'ollaic-onboarding-v1',
+          JSON.stringify({ version: 1, home: 'completed', workspace: 'completed', updatedAt: null }),
+        );
+      }
     const now = Date.now();
     const run = {
       scope: { type: 'project', sceneId: '' },
@@ -155,7 +185,7 @@ export async function installEditorFixture(page: Page, viewport: { width: number
     runtime.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
       unregisterListener(_event: string, id: number) { callbacks.delete(id); },
     };
-  }, mode);
+  }, { mode, onboardingCompleted });
 }
 
 export async function openFlowBoard(page: Page, viewport: { width: number; height: number }, mode: 'existing' | 'draft' = 'existing') {

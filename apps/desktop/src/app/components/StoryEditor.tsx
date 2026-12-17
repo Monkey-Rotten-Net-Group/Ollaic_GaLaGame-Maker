@@ -1,10 +1,9 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { startTransition, useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { Bot, BookOpen, Boxes, FileText, FolderOpen, GitBranch, Loader2, PanelRightClose, PanelRightOpen, Play, Workflow, X } from 'lucide-react';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AiSettingsDialog } from './AiSettingsDialog';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import { describeError, toast } from '../lib/toast';
@@ -53,6 +52,10 @@ import { OllaicTopBar } from './OllaicChrome';
 import { FlowBoardView } from './FlowBoard';
 import { useFlowRunController } from '../hooks/useFlowRunController';
 import { useRuntimePreview } from '../hooks/useRuntimePreview';
+import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard';
+import { WORKSPACE_ONBOARDING_STEPS, type OnboardingStep } from '../lib/onboarding-steps';
+import { preloadAssetManager, preloadProjectMemory } from '../lib/route-preload';
+import { OnboardingTourHost } from './OnboardingTour';
 import { RuntimePreviewPanel, type PreviewLayout } from './story-editor/RuntimePreviewPanel';
 import { AiAssistantPanel } from './story-editor/AiAssistantPanel';
 import { FullScreenWorldline } from './story-editor/SceneWorldline';
@@ -170,23 +173,38 @@ export function StoryEditor() {
     const next = new URLSearchParams(searchParams);
     if (viewMode === 'workflow') next.delete('view');
     else { next.set('view', 'workflow'); changePreviewLayout('hidden'); }
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   };
   const openWorkflowBoard = useCallback(() => {
     const next = new URLSearchParams(searchParams);
     next.set('view', 'workflow');
     changePreviewLayout('hidden');
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   }, [changePreviewLayout, searchParams, setSearchParams]);
   const toggleSceneGraph = () => {
     const next = new URLSearchParams(searchParams);
     if (viewMode === 'worldline') next.delete('view');
     else { next.set('view', 'worldline'); changePreviewLayout('hidden'); }
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   };
 
+  // Keep heavy secondary views mounted after their first visit so switching tabs is instant.
+  const [worldlineMounted, setWorldlineMounted] = useState(() => viewMode === 'worldline');
+  const [workflowMounted, setWorkflowMounted] = useState(() => viewMode === 'workflow');
+  useEffect(() => {
+    if (viewMode === 'worldline') setWorldlineMounted(true);
+    else if (viewMode === 'workflow') setWorkflowMounted(true);
+  }, [viewMode]);
+
   // Project state
-  const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [projectPath, setProjectPath] = useState<string | null>(() => {
+    if (!projectId) return null;
+    try {
+      return localStorage.getItem(`project-path-${projectId}`);
+    } catch {
+      return null;
+    }
+  });
   const [projectInfo, setProjectInfo] = useState<ProjectInfo | null>(null);
   const flow = useFlowRunController(projectPath ?? '');
   const [workflowPreparing, setWorkflowPreparing] = useState(false);
@@ -397,6 +415,7 @@ export function StoryEditor() {
   // Initialization: try to load project from localStorage or URL params
   // ---------------------------------------------------------------------------
   useEffect(() => {
+    let cancelled = false;
     const init = async () => {
       // Try to restore project path from localStorage
       const storedPath = localStorage.getItem(`project-path-${projectId}`);
@@ -405,10 +424,23 @@ export function StoryEditor() {
       setCurrentSceneName(sceneName);
 
       if (storedPath) {
+        // Kick off non-blocking background lookups in parallel with scene loading.
+        void listCharacters(storedPath)
+          .then((chars) => {
+            if (!cancelled) setCharactersForAi(chars);
+          })
+          .catch(() => {
+            if (!cancelled) setCharactersForAi([]);
+          });
+        void loadCharacterColors(storedPath);
+
         try {
           const info = await openProject(storedPath);
+          if (cancelled) return;
           setProjectPath(storedPath);
           setProjectInfo(info);
+          void refreshSceneGraph(storedPath, info.scenes);
+
           const initialSceneName = chooseInitialScene(
             info.scenes,
             requestedScene ?? storedPosition?.sceneFile ?? null,
@@ -419,36 +451,42 @@ export function StoryEditor() {
           ])).filter(Boolean);
 
           let loadedInitialScene = false;
-          for (const sceneName of sceneCandidates) {
-            const scenePath = await getScenePath(storedPath, sceneName);
+          for (const candidateName of sceneCandidates) {
+            const scenePath = await getScenePath(storedPath, candidateName);
+            if (cancelled) return;
             try {
-              await editorCommitCoordinator.waitForCommit(sceneName);
+              await editorCommitCoordinator.waitForCommit(candidateName);
               const loaded = await loadScene(scenePath);
-              setCurrentSceneName(sceneName);
+              if (cancelled) return;
+              setCurrentSceneName(candidateName);
               let restoredNodes = loaded;
-            // Restore sessionStorage draft left by assets-page navigation
-            const draftKey = `scene-draft-${projectId}-${sceneName}`;
-            const draftJson = sessionStorage.getItem(draftKey);
-            if (draftJson) {
-              try {
-                const draft = JSON.parse(draftJson) as WebGalNode[];
-                restoredNodes = draft;
-                setNodes(draft);
-                const text = await serializeScene(draft);
-                setScriptSource(text);
-                setDirty(true);
-              } catch {
+              // Restore sessionStorage draft left by assets-page navigation
+              const draftKey = `scene-draft-${projectId}-${candidateName}`;
+              const draftJson = sessionStorage.getItem(draftKey);
+              if (draftJson) {
+                try {
+                  const draft = JSON.parse(draftJson) as WebGalNode[];
+                  restoredNodes = draft;
+                  setNodes(draft);
+                  const text = await serializeScene(draft);
+                  if (cancelled) return;
+                  setScriptSource(text);
+                  setDirty(true);
+                } catch {
+                  restoredNodes = loaded;
+                  setNodes(loaded);
+                  const text = await serializeScene(loaded);
+                  if (cancelled) return;
+                  setScriptSource(text);
+                }
+                sessionStorage.removeItem(draftKey);
+              } else {
                 setNodes(loaded);
                 const text = await serializeScene(loaded);
+                if (cancelled) return;
                 setScriptSource(text);
               }
-              sessionStorage.removeItem(draftKey);
-            } else {
-              setNodes(loaded);
-              const text = await serializeScene(loaded);
-              setScriptSource(text);
-            }
-              const restoreIndex = restoreNodeIndex(storedPosition, sceneName, restoredNodes.length);
+              const restoreIndex = restoreNodeIndex(storedPosition, candidateName, restoredNodes.length);
               if (restoreIndex !== null) {
                 const target = restoredNodes[restoreIndex];
                 setSelectedNode(target);
@@ -458,18 +496,19 @@ export function StoryEditor() {
               loadedInitialScene = true;
               break;
             } catch (e) {
-              console.warn(`[project] failed to load scene ${sceneName}:`, e);
+              console.warn(`[project] failed to load scene ${candidateName}:`, e);
             }
           }
 
-          if (!loadedInitialScene) {
-            const sceneName = initialSceneName || info.scenes[0] || 'start.txt';
-            setCurrentSceneName(sceneName);
+          if (!loadedInitialScene && !cancelled) {
+            const fallbackScene = initialSceneName || info.scenes[0] || 'start.txt';
+            setCurrentSceneName(fallbackScene);
             setNodes([]);
             setScriptSource('');
             setDirty(false);
           }
         } catch (e) {
+          if (cancelled) return;
           // Keep the stored path visible so a transient project-load failure does
           // not make the editor forget the project and render a blank workspace.
           console.error('Restore project failed:', e);
@@ -479,22 +518,6 @@ export function StoryEditor() {
           setScriptSource('');
           setDirty(false);
         }
-
-        // Load character names for autocomplete
-        try {
-          const chars = await listCharacters(storedPath);
-          setCharactersForAi(chars);
-        } catch {
-          setCharactersForAi([]);
-        }
-        void loadCharacterColors(storedPath);
-
-        // Load scene header comments + outgoing scene-jump map for the graph view
-        const info = await openProject(storedPath).catch(() => null);
-        if (info) {
-          setProjectInfo(info);
-          void refreshSceneGraph(storedPath, info.scenes);
-        }
       } else {
         // No project path yet; keep the editor empty until a project is opened.
         setCurrentSceneName(requestedScene || 'start.txt');
@@ -503,9 +526,12 @@ export function StoryEditor() {
         setDirty(false);
       }
 
-      setLoading(false);
+      if (!cancelled) setLoading(false);
     };
-    init();
+    void init();
+    return () => {
+      cancelled = true;
+    };
   }, [projectId, requestedSceneName, requestedScene, chooseInitialScene, editorCommitCoordinator, loadCharacterColors, refreshSceneGraph, setDirty, setNodes, setScriptSource, setSelectedNode]);
 
   // ---------------------------------------------------------------------------
@@ -663,34 +689,13 @@ export function StoryEditor() {
     pendingActionRef.current = null;
   }, []);
 
-  // Warn on window/tab close when dirty (web fallback)
-  useEffect(() => {
-    const handler = (e: BeforeUnloadEvent) => {
-      if (dirty) e.preventDefault();
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [dirty]);
-
-  // Intercept Tauri native window close when dirty
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let appWindow: ReturnType<typeof getCurrentWindow>;
-    try {
-      appWindow = getCurrentWindow();
-    } catch {
-      return undefined;
-    }
-    appWindow.onCloseRequested((event) => {
-      if (dirtyRef.current) {
-        event.preventDefault();
-        pendingActionRef.current = () => void appWindow.destroy();
-        setUnsavedConfirmOpen(true);
-      }
-    }).then((fn) => { unlisten = fn; });
-    return () => { unlisten?.(); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useWindowCloseGuard({
+    dirty,
+    onConfirmClose: (destroyWindow) => {
+      pendingActionRef.current = destroyWindow;
+      setUnsavedConfirmOpen(true);
+    },
+  });
 
   // Ctrl+S / Cmd+S shortcut
   useEffect(() => {
@@ -1156,6 +1161,82 @@ export function StoryEditor() {
     onRestored: reloadAfterSnapshot,
   });
   const handleOpenRuntime = useCallback(() => changePreviewLayout('large'), [changePreviewLayout]);
+  const [onboardingReplayToken, setOnboardingReplayToken] = useState(0);
+  const [prewarmWorkspaceViews, setPrewarmWorkspaceViews] = useState(false);
+  const replayOnboarding = useCallback(() => {
+    setOnboardingReplayToken((token) => token + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!prewarmWorkspaceViews) return undefined;
+    const timer = window.setTimeout(() => {
+      startTransition(() => {
+        setWorldlineMounted(true);
+        setWorkflowMounted(true);
+      });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [prewarmWorkspaceViews]);
+
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
+
+  const openAgentDock = agentDock.openAgent;
+
+  const handleOnboardingStepEnter = useCallback(
+    (step: OnboardingStep): boolean => {
+      if (step.id === 'workspace-nav' || step.id === 'workspace-editor') {
+        setPrewarmWorkspaceViews(true);
+      }
+
+      const targetView = step.workspaceView;
+      if (targetView === 'assets' || targetView === 'assets-character') {
+        if (!dirtyRef.current && projectId) {
+          const suffix = targetView === 'assets-character' ? '?tab=character' : '';
+          navigate(`/editor/${projectId}/assets${suffix}`);
+          return true;
+        }
+        return false;
+      }
+
+      if (targetView === 'editor') {
+        if (searchParamsRef.current.get('view')) {
+          const next = new URLSearchParams(searchParamsRef.current);
+          next.delete('view');
+          setSearchParams(next, { replace: true });
+        }
+      } else if (targetView === 'worldline') {
+        setWorldlineMounted(true);
+        changePreviewLayout('hidden');
+        if (searchParamsRef.current.get('view') !== 'worldline') {
+          const next = new URLSearchParams(searchParamsRef.current);
+          next.set('view', 'worldline');
+          setSearchParams(next, { replace: true });
+        }
+      } else if (targetView === 'workflow') {
+        setWorkflowMounted(true);
+        changePreviewLayout('hidden');
+        if (searchParamsRef.current.get('view') !== 'workflow') {
+          const next = new URLSearchParams(searchParamsRef.current);
+          next.set('view', 'workflow');
+          setSearchParams(next, { replace: true });
+        }
+      }
+
+      if (step.ensureAgentOpen && (typeof window === 'undefined' || window.innerWidth >= 768)) {
+        openAgentDock();
+      }
+
+      return false;
+    },
+    [changePreviewLayout, dirtyRef, navigate, openAgentDock, projectId, setSearchParams],
+  );
+
+  useEffect(() => {
+    if (loading) return;
+    preloadAssetManager();
+    preloadProjectMemory();
+  }, [loading]);
 
   useEffect(() => {
     const action = searchParams.get('action');
@@ -1424,14 +1505,6 @@ export function StoryEditor() {
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
-  if (loading) {
-    return (
-      <div className="h-full flex items-center justify-center bg-background">
-        <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
   return (
     <DndProvider backend={HTML5Backend}>
       <div className="h-full story-shell">
@@ -1445,16 +1518,16 @@ export function StoryEditor() {
           sceneHeaders={sceneHeaders}
           onSelectFile={stableSwitchScene}
           onOpenSceneManager={() => setSceneManagerOpen(true)}
-          fileDisabled={workflowOwnsProject}
-          onUndo={workflowOwnsProject ? undefined : undo}
-          onRedo={workflowOwnsProject ? undefined : redo}
+          fileDisabled={loading || workflowOwnsProject}
+          onUndo={loading || workflowOwnsProject ? undefined : undo}
+          onRedo={loading || workflowOwnsProject ? undefined : redo}
           activeView={viewMode === 'worldline' ? 'worldline' : viewMode === 'workflow' ? 'workflow' : 'editor'}
           onViewChange={(v) => {
             if (v === 'editor') {
               if (viewMode) {
                 const next = new URLSearchParams(searchParams);
                 next.delete('view');
-                setSearchParams(next);
+                startTransition(() => setSearchParams(next));
               }
             } else if (v === 'worldline') {
               toggleSceneGraph();
@@ -1463,6 +1536,9 @@ export function StoryEditor() {
             } else if (v === 'assets') {
               guardedNavigate(() => navigate(`/editor/${projectId}/assets`));
             }
+          }}
+          onViewIntent={(v) => {
+            if (v === 'assets') preloadAssetManager();
           }}
           searchValue={commandSearchQuery}
           onSearchChange={setCommandSearchQuery}
@@ -1492,6 +1568,7 @@ export function StoryEditor() {
           onAutoSaveChange={setAutoSaveEnabled}
           onPublish={handleExportProject}
           onSettings={() => setAppSettingsOpen(true)}
+          onReplayOnboarding={replayOnboarding}
           agentOpen={agentDock.agentDockVisible}
           agentBusy={aiAgent.busy}
           onToggleAgent={agentDock.toggleAgent}
@@ -1505,10 +1582,14 @@ export function StoryEditor() {
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {workflowOwnsProject && <div role="status" className="shrink-0 border-b border-primary/15 bg-primary/5 px-4 py-2 text-xs text-muted-foreground">{workflowSyncRequired ? '请先处理上方提示，再继续编辑。' : workflowRefreshing ? '正在同步生产结果…' : '工作流运行期间剧本只读，停止后可编辑。'}</div>}
-              <div className={`editor-stage editor-stage-${previewLayout}`}>
+              <div className={`editor-stage editor-stage-${previewLayout}`} data-onboarding="workspace-stage">
                 <div className={`relative min-h-0 min-w-0 flex-1 flex-col ${previewLayout === 'large' ? 'hidden' : 'flex'}`}>
-                  <div className={`min-h-0 flex-1 flex-col ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`} ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}>
-                    {showScript ? (
+                  <div className={`min-h-0 flex-1 flex-col ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`} ref={(element) => { element?.toggleAttribute('inert', loading || workflowOwnsProject); }}>
+                    {loading ? (
+                      <div className="flex min-h-0 flex-1 items-center justify-center bg-background/50">
+                        <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" aria-label="正在加载场景" />
+                      </div>
+                    ) : showScript ? (
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background/50">
                         <div className="flex items-center justify-between gap-2 border-b border-border p-3 text-xs">
                           <span className="truncate text-muted-foreground font-mono">WebGAL 脚本源码 · {currentSceneName}</span>
@@ -1540,15 +1621,46 @@ export function StoryEditor() {
                       <DetailPanel node={selectedNode} onUpdateNode={updateSelectedNode} onDeleteNode={deleteSelectedNode} onClose={() => setSelectedNode(null)} characterNames={charactersForAi.map((character) => character.name)} projectPath={projectPath ?? undefined} characters={charactersForAi} projectId={projectId} scenes={projectInfo?.scenes ?? []} sceneHeaders={sceneHeaders} />
                     </div>}
                   </div>
-                  {viewMode === 'worldline' && <div className="min-h-0 flex-1" ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}>
-                    <FullScreenWorldline scenes={projectInfo?.scenes ?? [currentSceneName]} currentSceneName={currentSceneName} sceneHeaders={sceneHeaders} sceneLinkMap={sceneLinkMap} nodes={nodes} selectedNode={selectedNode} onSelectNode={setSelectedNode} onOpenScene={stableSwitchScene} onClose={toggleSceneGraph}
-                      characterColors={characterColors} onNewScene={handleNewScene} onDeleteScene={handleDeleteScene} onRenameScene={handleRenameScene} onOpenSceneManager={() => setSceneManagerOpen(true)} onDeleteNode={deleteNode} onJumpToIndex={jumpToNode} />
-                  </div>}
-                  {viewMode === 'workflow' && (
-                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+                  {worldlineMounted && (
+                    <div
+                      data-onboarding="workspace-worldline"
+                      className={viewMode === 'worldline' ? 'min-h-0 flex-1' : 'hidden'}
+                      ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject || viewMode !== 'worldline'); }}
+                    >
+                      <FullScreenWorldline
+                        active={viewMode === 'worldline'}
+                        scenes={projectInfo?.scenes ?? [currentSceneName]}
+                        currentSceneName={currentSceneName}
+                        sceneHeaders={sceneHeaders}
+                        sceneLinkMap={sceneLinkMap}
+                        nodes={nodes}
+                        selectedNode={selectedNode}
+                        onSelectNode={setSelectedNode}
+                        onOpenScene={stableSwitchScene}
+                        onClose={toggleSceneGraph}
+                        characterColors={characterColors}
+                        onNewScene={handleNewScene}
+                        onDeleteScene={handleDeleteScene}
+                        onRenameScene={handleRenameScene}
+                        onOpenSceneManager={() => setSceneManagerOpen(true)}
+                        onDeleteNode={deleteNode}
+                        onJumpToIndex={jumpToNode}
+                      />
+                    </div>
+                  )}
+                  {workflowMounted && (
+                    <div
+                      data-onboarding="workspace-workflow"
+                      className={
+                        viewMode === 'workflow'
+                          ? 'flex min-h-0 flex-1 flex-col overflow-hidden bg-background'
+                          : 'hidden'
+                      }
+                    >
                       {projectPath ? (
                         <FlowBoardView
                           key={projectPath}
+                          active={viewMode === 'workflow'}
                           projectPath={projectPath}
                           controller={workflowController}
                           blocked={Boolean(editingAgentBlocked || workflowSyncRequired || (dirty && ['running', 'paused'].includes(flow.state.runStatus)))}
@@ -1568,7 +1680,7 @@ export function StoryEditor() {
                               if (scene) stableSwitchScene(scene);
                               const next = new URLSearchParams(searchParams);
                               next.delete('view');
-                              setSearchParams(next, { replace: true });
+                              startTransition(() => setSearchParams(next, { replace: true }));
                             }
                           }}
                         />
@@ -1614,7 +1726,11 @@ export function StoryEditor() {
                 </footer>
               )}
             </div>
-            <aside aria-label="Agent 面板" className={`editor-agent-dock ${agentDock.agentDockVisible ? '' : 'hidden'}`}>
+            <aside
+              aria-label="Agent 面板"
+              data-onboarding="workspace-agent-dock"
+              className={`editor-agent-dock ${agentDock.agentDockVisible ? '' : 'hidden'}`}
+            >
               {/* Clear any previous panel lock; only edit-specific content is inert. */}
               <div
                 className="flex min-h-0 flex-1 flex-col"
@@ -1698,9 +1814,32 @@ export function StoryEditor() {
         <AppSettingsDialog
           open={appSettingsOpen}
           onClose={() => { setAppSettingsOpen(false); if (previewStarted) runtimePreview.reconnect(); }}
+          onReplayOnboarding={() => {
+            setAppSettingsOpen(false);
+            replayOnboarding();
+          }}
           onApplyRuntimeTemplateDir={(dir) => setRuntimeTemplateDir(dir)}
         />
 
+        <OnboardingTourHost
+          phase="workspace"
+          steps={WORKSPACE_ONBOARDING_STEPS}
+          scopeKey={projectId ?? 'default'}
+          layoutKey={`${viewMode ?? 'editor'}:${agentDock.agentDockVisible}`}
+          onStepEnter={handleOnboardingStepEnter}
+          enabled={
+            !loading &&
+            !appSettingsOpen &&
+            !aiSettingsOpen &&
+            !sceneManagerOpen &&
+            !snapshotManagerOpen &&
+            !projectMetadataOpen &&
+            !newSceneOpen &&
+            !unsavedConfirmOpen
+          }
+          replayToken={onboardingReplayToken}
+          finishLabel="开始创作"
+        />
         {confirmDialog}
         <AlertDialog open={unsavedConfirmOpen} onOpenChange={(open) => { if (!open) handleUnsavedCancel(); }}>
           <AlertDialogContent>

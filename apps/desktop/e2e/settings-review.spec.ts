@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AiConfig } from '../src/app/lib/ai-ipc';
-import { openFlowBoard } from './fixtures/editor';
+import { openFlowBoard, seedCompletedOnboarding } from './fixtures/editor';
 
 interface SettingsTestState {
   configs: Record<string, AiConfig>;
@@ -17,6 +17,7 @@ type SettingsWindow = Window & {
 test.beforeEach(async ({ page }) => {
   await page.route('https://fonts.googleapis.com/**', (route) => route.abort());
   await page.route('https://fonts.gstatic.com/**', (route) => route.abort());
+  await seedCompletedOnboarding(page);
 });
 
 async function openConfiguredEditor(page: Page) {
