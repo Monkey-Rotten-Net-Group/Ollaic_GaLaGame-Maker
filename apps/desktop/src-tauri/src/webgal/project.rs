@@ -251,7 +251,7 @@ pub(crate) fn create_project_snapshot_locked(
         copy_dir_recursive(&game_dir, &snapshot_dir.join("game"))?;
         let metadata_included = copy_project_metadata_to_snapshot(&root, &snapshot_dir)?;
         let story_plan_included = copy_story_plan_to_snapshot(&root, &snapshot_dir)?;
-        let copied_editor_state = copy_editor_state_to_snapshot(&root, &snapshot_dir)?;
+        let copied_editor_state = copy_snapshot_editor_state(&root, &snapshot_dir)?;
         let file_count = count_files_recursive(&snapshot_dir)?;
 
         let info = SnapshotInfo {
@@ -401,7 +401,7 @@ pub(crate) fn restore_project_snapshot_locked(
         copy_dir_recursive(&snapshot_game, &staging_dir.join("game"))?;
         copy_snapshot_metadata_to_staging(&snapshot_dir, &staging_dir)?;
         copy_snapshot_story_plan_to_staging(&snapshot_dir, &staging_dir)?;
-        copy_snapshot_editor_state_to_staging(&snapshot_dir, &staging_dir)?;
+        copy_snapshot_editor_state(&snapshot_dir, &staging_dir)?;
         validate_staged_restore(manifest.as_ref(), &staging_dir)?;
         activate_staged_project_state(&root, &staging_dir, manifest.as_ref())?;
         Ok(())
@@ -876,12 +876,13 @@ fn copy_story_plan_to_snapshot(project_root: &Path, snapshot_dir: &Path) -> Resu
     Ok(true)
 }
 
-fn copy_editor_state_to_snapshot(project_root: &Path, snapshot_dir: &Path) -> Result<bool, String> {
-    let src = editor_dir(project_root);
+// Apply the same exclusions when staging a restore from an older snapshot.
+fn copy_snapshot_editor_state(source: &Path, destination: &Path) -> Result<bool, String> {
+    let src = editor_dir(source);
     if !src.is_dir() {
         return Ok(false);
     }
-    let dst = snapshot_dir.join(".webgal-editor");
+    let dst = editor_dir(destination);
     let mut copied = false;
     for entry in fs::read_dir(&src)
         .map_err(|e| format!("Failed to read editor state {}: {e}", src.display()))?
@@ -913,6 +914,7 @@ fn copy_editor_state_to_snapshot(project_root: &Path, snapshot_dir: &Path) -> Re
 
 fn should_skip_editor_state_entry(name: &str) -> bool {
     name == "snapshots"
+        || name.eq_ignore_ascii_case("ai-uploads")
         || name.starts_with("restore-staging-")
         || name.starts_with("restore-backup-")
 }
@@ -1015,17 +1017,6 @@ fn copy_snapshot_story_plan_to_staging(
                 dst.display()
             )
         })?;
-    }
-    Ok(())
-}
-
-fn copy_snapshot_editor_state_to_staging(
-    snapshot_dir: &Path,
-    staging_dir: &Path,
-) -> Result<(), String> {
-    let src = snapshot_dir.join(".webgal-editor");
-    if src.is_dir() {
-        copy_dir_recursive(&src, &staging_dir.join(".webgal-editor"))?;
     }
     Ok(())
 }
@@ -1906,6 +1897,50 @@ mod tests {
         assert_eq!(loaded.tags, metadata.tags);
         assert_eq!(loaded.version, metadata.version);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn snapshots_exclude_reference_uploads() {
+        let tmp = std::env::temp_dir().join(format!("webgal_no_upload_snapshot_{}", now_millis()));
+        let uploads = editor_dir(&tmp).join("ai-uploads");
+        fs::create_dir_all(tmp.join("game")).unwrap();
+        fs::create_dir_all(&uploads).unwrap();
+        fs::write(uploads.join("notes.md"), "draft").unwrap();
+        let snapshot =
+            create_project_snapshot(tmp.to_string_lossy().into_owned(), None, None, None).unwrap();
+        assert!(!snapshot.includes_editor_state);
+        assert!(!editor_dir(Path::new(&snapshot.path))
+            .join("ai-uploads")
+            .exists());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn restore_preserves_live_uploads_even_with_legacy_snapshot_data() {
+        let tmp = std::env::temp_dir().join(format!("webgal_restore_uploads_{}", now_millis()));
+        let project = tmp.to_string_lossy().into_owned();
+        let editor = editor_dir(&tmp);
+        let uploads = editor.join("ai-uploads");
+        fs::create_dir_all(tmp.join("game")).unwrap();
+        fs::create_dir_all(&uploads).unwrap();
+        fs::write(editor.join("notes"), "before").unwrap();
+        let snapshot = create_project_snapshot(project.clone(), None, None, None).unwrap();
+        let old = editor_dir(Path::new(&snapshot.path)).join("ai-uploads");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("index.json"), "old").unwrap();
+        fs::write(old.join("deleted.md"), "deleted").unwrap();
+        fs::write(editor.join("notes"), "after").unwrap();
+        fs::write(uploads.join("index.json"), "current").unwrap();
+        fs::write(uploads.join("new.md"), "live").unwrap();
+        restore_project_snapshot(project, snapshot.id).unwrap();
+        assert_eq!(fs::read_to_string(editor.join("notes")).unwrap(), "before");
+        assert_eq!(
+            fs::read_to_string(uploads.join("index.json")).unwrap(),
+            "current"
+        );
+        assert_eq!(fs::read_to_string(uploads.join("new.md")).unwrap(), "live");
+        assert!(!uploads.join("deleted.md").exists());
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
