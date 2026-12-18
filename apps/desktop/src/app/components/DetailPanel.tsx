@@ -164,7 +164,7 @@ export function DetailPanel({
   }, [projectId, projectPath]);
 
   return (
-    <div className="flex-1 border-r border-border bg-card/50 backdrop-blur-sm flex flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden border-r border-border bg-card/50 backdrop-blur-sm">
       {/* Header - Exactly 40px (h-10) aligned with left and right columns */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3.5 bg-surface-container-low/70 select-none">
         <div className="flex min-w-0 items-center gap-1.5 truncate">
@@ -184,7 +184,7 @@ export function DetailPanel({
       </div>
 
       {/* Fields */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
         {/* Type selector */}
         <div>
           <label className={`${labelClass} font-mono-family`}>指令类型</label>
@@ -230,7 +230,7 @@ export function DetailPanel({
       </div>
 
       {/* Actions - Subtle and refined */}
-      <div className="p-3 border-t border-border flex items-center justify-end">
+      <div className="shrink-0 p-3 border-t border-border flex items-center justify-end">
         <button
           type="button"
           onClick={onDeleteNode}

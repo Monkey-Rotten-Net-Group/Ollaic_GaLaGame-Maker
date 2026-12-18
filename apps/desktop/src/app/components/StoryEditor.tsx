@@ -1506,7 +1506,7 @@ export function StoryEditor() {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {workflowOwnsProject && <div role="status" className="shrink-0 border-b border-primary/15 bg-primary/5 px-4 py-2 text-xs text-muted-foreground">{workflowSyncRequired ? '请先处理上方提示，再继续编辑。' : workflowRefreshing ? '正在同步生产结果…' : '工作流运行期间剧本只读，停止后可编辑。'}</div>}
               <div className={`editor-stage editor-stage-${previewLayout}`}>
-                <div className={`relative min-h-0 min-w-0 flex-1 flex-col ${previewLayout === 'large' ? 'hidden' : 'flex'}`}>
+                <div className={`relative min-h-0 min-w-0 flex-1 overflow-hidden flex-col ${previewLayout === 'large' ? 'hidden' : 'flex'}`}>
                   <div className={`min-h-0 flex-1 flex-col ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`} ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}>
                     {showScript ? (
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background/50">
@@ -1536,7 +1536,7 @@ export function StoryEditor() {
                         onSelectNode={setSelectedNode} onInsertNode={insertNode} onDeleteNode={deleteNode} onCopyNode={copyNode} onCutNode={cutNode} onPasteNode={pasteNode} onReorderNodes={reorderNodes} onJumpToIndex={jumpToNode} onCreateUnlockNode={createUnlockNode}
                         clipboardNode={clipboardNode} characterColors={characterColors} characters={charactersForAi} searchQuery={commandSearchQuery} previewEntries={aiPreviewEntries} projectPath={projectPath ?? undefined} revealRequest={revealRequest} />
                     )}
-                    {selectedNode && !showScript && <div className="absolute inset-y-0 right-0 z-30 w-full max-w-80 border-l border-border bg-surface-container-lowest shadow-[-8px_0_24px_var(--shadow-soft)]">
+                    {selectedNode && !showScript && <div className="absolute inset-y-0 right-0 z-30 flex w-full max-w-80 flex-col overflow-hidden border-l border-border bg-surface-container-lowest shadow-[-8px_0_24px_var(--shadow-soft)]">
                       <DetailPanel node={selectedNode} onUpdateNode={updateSelectedNode} onDeleteNode={deleteSelectedNode} onClose={() => setSelectedNode(null)} characterNames={charactersForAi.map((character) => character.name)} projectPath={projectPath ?? undefined} characters={charactersForAi} projectId={projectId} scenes={projectInfo?.scenes ?? []} sceneHeaders={sceneHeaders} />
                     </div>}
                   </div>
