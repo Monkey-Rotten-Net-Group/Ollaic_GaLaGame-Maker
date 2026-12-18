@@ -63,6 +63,8 @@ vi.mock('../lib/ai-uploads-ipc', () => ({
 }));
 
 import { useAiAgent } from './useAiAgent';
+import { importAiUpload } from '../lib/ai-uploads-ipc';
+import { dismissToast, getToasts } from '../lib/toast';
 import { clearProjectAiRuntime } from '../lib/project-ai-runtime';
 import { aiChatTurn, appendAiAgentTrace, getAiProviderCapability } from '../lib/ai-ipc';
 import { getTool } from '../lib/ai-tools';
@@ -121,6 +123,59 @@ beforeEach(() => {
     mediaFetchDeadlineMs: 30_000,
   });
   vi.mocked(appendAiAgentTrace).mockResolvedValue(undefined);
+});
+
+it('keeps successful uploads attached and shows all failures in an alert and one toast', async () => {
+  vi.mocked(importAiUpload)
+    .mockRejectedValueOnce(new Error('过大'))
+    .mockResolvedValueOnce({
+      id: 'ref-1',
+      name: 'ok.md',
+      storedName: 'ref-1-ok.md',
+      extension: 'md',
+      size: 10,
+      lineCount: 1,
+      charCount: 10,
+      summary: 'ok',
+      importedAt: '123',
+    })
+    .mockRejectedValueOnce('容量不足');
+  const { result } = renderHook(() => useAiAgent(makeParams()), { wrapper: MemoryRouter });
+  await act(async () => {
+    expect(await result.current.addUploads(['large.md', 'ok.md', 'full.md'])).toBe(true);
+  });
+  expect(result.current.uploadBusy).toBe(false);
+  expect(result.current.attachedIds).toEqual(['ref-1']);
+  expect(result.current.uploadError).toBe('过大\n容量不足');
+  expect(getToasts()).toMatchObject([{ tone: 'error', description: '过大\n容量不足' }]);
+  getToasts().forEach(({ id }) => dismissToast(id));
+});
+
+it('keeps a late upload failure out of the next project', async () => {
+  let rejectUpload: (reason: Error) => void = () => {
+    throw new Error('Import did not start');
+  };
+  vi.mocked(importAiUpload).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectUpload = reject;
+      }),
+  );
+  const { result, rerender } = renderHook(
+    (id: string) => useAiAgent(makeParams({ projectId: id, projectPath: '/tmp/' + id })),
+    { wrapper: MemoryRouter, initialProps: 'first' },
+  );
+  let pending: Promise<boolean> | undefined;
+  act(() => {
+    pending = result.current.addUploads(['large.md']);
+  });
+  rerender('second');
+  await act(async () => {
+    rejectUpload(new Error('过大'));
+    expect(await pending).toBe(false);
+  });
+  expect(result.current.uploadError).toBeNull();
+  expect(getToasts()).toHaveLength(0);
 });
 
 describe('useAiAgent edit scope isolation and reactivity', () => {

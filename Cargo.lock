@@ -3018,6 +3018,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "dirs 5.0.1",
+ "encoding_rs",
  "futures",
  "futures-util",
  "genai",

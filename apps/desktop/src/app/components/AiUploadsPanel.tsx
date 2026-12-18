@@ -4,10 +4,13 @@ import { Check, FileText, Loader2, Paperclip, Plus, Trash2, Upload, X } from 'lu
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import {
   AI_UPLOAD_EXTENSIONS,
+  AI_UPLOAD_MAX_BYTES,
   formatUploadSize,
   type AiUpload,
   type AiUploadContent,
 } from '../lib/ai-uploads-ipc';
+
+const MAX_UPLOAD_MB = Math.round(AI_UPLOAD_MAX_BYTES / (1024 * 1024));
 
 interface AiUploadsButtonProps {
   uploads: AiUpload[];
@@ -15,7 +18,7 @@ interface AiUploadsButtonProps {
   busy: boolean;
   error: string | null;
   disabled?: boolean;
-  onAdd: (sourcePaths: string[]) => Promise<void>;
+  onAdd: (sourcePaths: string[]) => Promise<boolean>;
   onAttach: (id: string) => void;
   onDetach: (id: string) => void;
   onRemove: (id: string) => Promise<void>;
@@ -53,7 +56,8 @@ export function AiUploadsButton({
     });
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
-    await onAdd(paths);
+    const hadErrors = await onAdd(paths);
+    if (hadErrors) setOpen(true);
   };
 
   const inspect = async (id: string) => {
@@ -84,7 +88,11 @@ export function AiUploadsButton({
           aria-label="附加参考资料"
           title="附加参考资料"
         >
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+          {busy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Plus className="h-3.5 w-3.5" />
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-72 p-3">
@@ -99,19 +107,28 @@ export function AiUploadsButton({
           </div>
           <button
             type="button"
-            onClick={() => { void pickFiles(); }}
+            onClick={() => {
+              void pickFiles();
+            }}
             disabled={disabled || busy}
             className="flex w-full items-center justify-center gap-1.5 rounded-md bg-secondary px-3 py-2 text-xs hover:bg-secondary/70 disabled:opacity-40"
           >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+            {busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
             {busy ? '上传中...' : '上传新文件'}
           </button>
           <p className="text-[10px] leading-relaxed text-muted-foreground">
-            仅限文本文件，每个不超过 2 MB。附件将随消息发送给 AI。
+            仅限文本文件，每个不超过 {MAX_UPLOAD_MB} MB。附件将随消息发送给 AI。
           </p>
 
           {error && (
-            <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
+            <div
+              role="alert"
+              className="flex max-h-32 overflow-y-auto items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive"
+            >
               <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{error}</span>
               <button
                 type="button"
@@ -129,7 +146,10 @@ export function AiUploadsButton({
               {uploads.map((upload) => {
                 const attached = attachedIds.includes(upload.id);
                 return (
-                  <li key={upload.id} className="rounded-md border border-border bg-input-background">
+                  <li
+                    key={upload.id}
+                    className="rounded-md border border-border bg-input-background"
+                  >
                     <div className="flex items-center gap-1 px-1.5 py-1.5">
                       <button
                         type="button"
@@ -147,18 +167,24 @@ export function AiUploadsButton({
                       </button>
                       <button
                         type="button"
-                        onClick={() => { void inspect(upload.id); }}
+                        onClick={() => {
+                          void inspect(upload.id);
+                        }}
                         className="min-w-0 flex-1 text-left"
                         title={`${upload.name} · ${upload.lineCount} 行 · ${formatUploadSize(upload.size)}`}
                       >
-                        <span className="block truncate text-[11px] text-foreground">{upload.name}</span>
+                        <span className="block truncate text-[11px] text-foreground">
+                          {upload.name}
+                        </span>
                         <span className="block font-mono-family text-[10px] text-muted-foreground">
                           {upload.lineCount} 行 · {formatUploadSize(upload.size)}
                         </span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => { void remove(upload.id); }}
+                        onClick={() => {
+                          void remove(upload.id);
+                        }}
                         disabled={disabled}
                         className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
                         aria-label={`删除参考文件 ${upload.name}`}
@@ -170,7 +196,9 @@ export function AiUploadsButton({
                     {previewId === upload.id && (
                       <pre className="max-h-40 overflow-auto border-t border-border px-2 py-1.5 font-mono-family text-[10px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
                         {preview?.text || '（无法预览内容）'}
-                        {preview?.truncated ? `\n… 共 ${preview.totalLines} 行，仅显示前 ${preview.toLine} 行` : ''}
+                        {preview?.truncated
+                          ? `\n… 共 ${preview.totalLines} 行，仅显示前 ${preview.toLine} 行`
+                          : ''}
                       </pre>
                     )}
                   </li>
