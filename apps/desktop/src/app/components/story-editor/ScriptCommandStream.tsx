@@ -33,7 +33,7 @@ interface ScriptCommandStreamProps {
   currentSceneName: string;
   sceneHeaders?: Record<string, SceneHeader>;
   onSelectNode: (node: WebGalNode) => void;
-  onInsertNode: (type: WebGalCommandType, atIndex: number) => void;
+  onInsertNode: (type: WebGalCommandType, atIndex: number, initialContent?: string) => void;
   onDeleteNode?: (nodeId: string) => void;
   onCopyNode?: (nodeId: string) => void;
   onCutNode?: (nodeId: string) => void;
@@ -133,7 +133,7 @@ interface ScriptCommandCardProps {
   /** Currently selected node id (to highlight the right line in a merged card). */
   selectedNodeId?: string;
   onSelectNode: (node: WebGalNode) => void;
-  onInsertNode: (type: WebGalCommandType, atIndex: number) => void;
+  onInsertNode: (type: WebGalCommandType, atIndex: number, initialContent?: string) => void;
   onDeleteNode?: (nodeId: string) => void;
   onCopyNode?: (nodeId: string) => void;
   onCutNode?: (nodeId: string) => void;
@@ -432,6 +432,9 @@ function ScriptCommandCard({
               <DropdownMenuItem onClick={() => onInsertNode(node.type, index)}>
                 <ArrowRight className="h-4 w-4 -rotate-180" /> 在上方插入
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onInsertNode('comment', index, '小节：新小节')}>
+                <FileText className="h-4 w-4" /> 插入小节分隔
+              </DropdownMenuItem>
               {onJumpToIndex && (
                 <DropdownMenuItem onClick={() => onJumpToIndex(index)}>
                   <ArrowRight className="h-4 w-4" /> 跳到运行时
@@ -475,6 +478,10 @@ function ScriptCommandCard({
               <Clipboard className="h-3.5 w-3.5" /> 粘贴到此处
             </ContextMenuItem>
           )}
+          <ContextMenuSeparator />
+          <ContextMenuItem onClick={() => onInsertNode('comment', index, '小节：新小节')} className="gap-2 text-xs">
+            <FileText className="h-3.5 w-3.5" /> 插入小节分隔
+          </ContextMenuItem>
           {canCreateUnlock && (
             <>
               <ContextMenuSeparator />
@@ -793,6 +800,9 @@ function ScriptCommandCompactRow({
                   <DropdownMenuItem onClick={() => onInsertNode(node.type, index)}>
                     <ArrowRight className="h-4 w-4 -rotate-180" /> 在上方插入
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onInsertNode('comment', index, '小节：新小节')}>
+                    <FileText className="h-4 w-4" /> 插入小节分隔
+                  </DropdownMenuItem>
                   {onJumpToIndex && (
                     <DropdownMenuItem onClick={() => onJumpToIndex(index)}>
                       <Play className="h-4 w-4" /> 跳到运行时
@@ -836,6 +846,10 @@ function ScriptCommandCompactRow({
               <Clipboard className="h-3.5 w-3.5" /> 粘贴到此处
             </ContextMenuItem>
           )}
+          <ContextMenuSeparator />
+          <ContextMenuItem onClick={() => onInsertNode('comment', index, '小节：新小节')} className="gap-2 text-xs">
+            <FileText className="h-3.5 w-3.5" /> 插入小节分隔
+          </ContextMenuItem>
           {canCreateUnlock && (
             <>
               <ContextMenuSeparator />
@@ -985,7 +999,21 @@ export function ScriptCommandStream({
   }
 
   const sections = useMemo(() => {
+    const parseSectionCommentTitle = (node: WebGalNode): { title: string } | null => {
+      if (node.type !== 'comment' || isMetadataComment(node) || isMachineComment(node)) return null;
+      const trimmed = (node.content || '').trim().replace(/^[;；]+\s*/, '');
+      if (!trimmed) return null;
+      const prefixMatch = trimmed.match(/^(?:小节|章节|幕|section)\s*[：:]\s*(.*)$/i);
+      if (prefixMatch) return { title: prefixMatch[1].trim() };
+      const headingMatch = trimmed.match(/^#+\s+(.+)$/);
+      if (headingMatch) return { title: headingMatch[1].trim() };
+      const dividerMatch = trimmed.match(/^-{3,}\s*(.*?)\s*-*$/);
+      if (dividerMatch) return { title: dividerMatch[1].trim() };
+      return null;
+    };
+
     const list: ScriptSection[] = [];
+    let nextSectionNumber = 1;
     let currentSection: ScriptSection = {
       id: 'section-init',
       title: sceneHeaders?.[currentSceneName]?.chapter || '序幕 · 开场',
@@ -993,55 +1021,119 @@ export function ScriptCommandStream({
       items: [],
       dialogueCount: 0,
     };
+    let awaitingSectionBody = false;
 
     for (let i = 0; i < visibleNodes.length; i++) {
       const item = visibleNodes[i];
       const { node, index } = item;
+      const sectionComment = parseSectionCommentTitle(node);
 
-      if (node.type === 'changeBg' && i > 0 && currentSection.items.length > 0) {
-        let title = '';
-        if (index > 0) {
-          const prevNode = nodes[index - 1];
-          if (prevNode && prevNode.type === 'comment' && !isMetadataComment(prevNode) && !isMachineComment(prevNode) && prevNode.content?.trim()) {
-            title = prevNode.content.trim().replace(/^[;；]\s*/, '').replace(/^小节[：:]\s*/, '');
+      if (sectionComment) {
+        if (currentSection.items.length === 0) {
+          if (sectionComment.title) {
+            currentSection.title = sectionComment.title;
+          } else if (currentSection.title === '序幕 · 开场' || !currentSection.title) {
+            currentSection.title = `小节 ${nextSectionNumber++}`;
           }
+          currentSection.items.push(item);
+          awaitingSectionBody = true;
+        } else {
+          list.push(currentSection);
+          currentSection = {
+            id: `section-${node.id}`,
+            title: sectionComment.title || `小节 ${nextSectionNumber++}`,
+            firstIndex: index,
+            items: [item],
+            dialogueCount: 0,
+          };
+          awaitingSectionBody = true;
         }
-        const bgAsset = (node.asset || node.content || '').trim();
-        if (!title && bgAsset && bgAsset !== 'none') {
-          const cleanStem = bgAsset.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
-          title = `小节 ${list.length + 1} · ${cleanStem}`;
-        }
-        if (!title) {
-          title = `小节 ${list.length + 1}`;
-        }
+        continue;
+      }
 
-        list.push(currentSection);
-        currentSection = {
-          id: `section-${node.id}`,
-          title,
-          bgNode: node,
-          bgAsset: bgAsset && bgAsset !== 'none' ? bgAsset : undefined,
-          firstIndex: index,
-          items: [item],
-          dialogueCount: 0,
-        };
-      } else {
-        if (node.type === 'changeBg' && !currentSection.bgNode) {
-          currentSection.bgNode = node;
-          const bgAsset = (node.asset || node.content || '').trim();
-          if (bgAsset && bgAsset !== 'none') {
-            currentSection.bgAsset = bgAsset;
-            if (currentSection.title === '序幕 · 开场' || !currentSection.title) {
-              const cleanStem = bgAsset.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
-              currentSection.title = `小节 1 · ${cleanStem}`;
+      if (node.type === 'changeBg') {
+        const bgAsset = (node.asset || node.content || '').trim();
+        const normalizedBgAsset = bgAsset && bgAsset !== 'none' ? bgAsset : undefined;
+        const canAttachToHeader = awaitingSectionBody && !currentSection.bgNode;
+
+        if (currentSection.items.length > 0 && !canAttachToHeader) {
+          let title = '';
+          if (index > 0) {
+            const prevNode = nodes[index - 1];
+            if (
+              prevNode &&
+              prevNode.type === 'comment' &&
+              !isMetadataComment(prevNode) &&
+              !isMachineComment(prevNode) &&
+              !parseSectionCommentTitle(prevNode) &&
+              prevNode.content?.trim()
+            ) {
+              title = prevNode.content.trim().replace(/^[;；]\s*/, '').replace(/^小节[：:]\s*/, '');
             }
           }
+          if (!title && normalizedBgAsset) {
+            const cleanStem = normalizedBgAsset.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
+            title = `小节 ${nextSectionNumber++} · ${cleanStem}`;
+          }
+          if (!title) {
+            title = `小节 ${nextSectionNumber++}`;
+          }
+
+          list.push(currentSection);
+          currentSection = {
+            id: `section-${node.id}`,
+            title,
+            bgNode: node,
+            bgAsset: normalizedBgAsset,
+            firstIndex: index,
+            items: [item],
+            dialogueCount: 0,
+          };
+        } else {
+          if (!currentSection.bgNode) {
+            currentSection.bgNode = node;
+            if (normalizedBgAsset) {
+              currentSection.bgAsset = normalizedBgAsset;
+              if (!awaitingSectionBody && (currentSection.title === '序幕 · 开场' || !currentSection.title)) {
+                const cleanStem = normalizedBgAsset.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
+                currentSection.title = `小节 ${nextSectionNumber++} · ${cleanStem}`;
+              }
+            }
+          }
+          currentSection.items.push(item);
         }
-        currentSection.items.push(item);
-        if (node.type === 'dialogue') {
-          currentSection.dialogueCount += 1;
-        }
+        awaitingSectionBody = false;
+        continue;
       }
+
+      if (node.type === 'label') {
+        const labelName = (node.labelName || node.content || '').trim();
+        const canAttachToHeader =
+          awaitingSectionBody && !currentSection.items.some((entry) => entry.node.type === 'label');
+        if (currentSection.items.length > 0 && !canAttachToHeader) {
+          list.push(currentSection);
+          currentSection = {
+            id: `section-${node.id}`,
+            title: labelName ? `标签 · ${labelName}` : `小节 ${nextSectionNumber++}`,
+            firstIndex: index,
+            items: [item],
+            dialogueCount: 0,
+          };
+        } else {
+          if (!awaitingSectionBody && labelName && (currentSection.title === '序幕 · 开场' || !currentSection.title)) {
+            currentSection.title = `标签 · ${labelName}`;
+          }
+          currentSection.items.push(item);
+        }
+        awaitingSectionBody = true;
+        continue;
+      }
+
+      currentSection.items.push(item);
+      if (node.type === 'dialogue') {
+        currentSection.dialogueCount += 1;
+      }
+      awaitingSectionBody = false;
     }
 
     if (currentSection.items.length > 0 || list.length === 0) {
@@ -1053,6 +1145,8 @@ export function ScriptCommandStream({
 
   const hasMultipleSections = sections.length > 1;
   const [collapsedSectionIds, setCollapsedSectionIds] = useState<Set<string>>(new Set());
+  const anySectionCollapsed = hasMultipleSections && sections.some((s) => collapsedSectionIds.has(s.id));
+  const allSectionsCollapsed = hasMultipleSections && sections.every((s) => collapsedSectionIds.has(s.id));
 
   useEffect(() => {
     setCollapsedSectionIds(new Set());
@@ -1134,13 +1228,26 @@ export function ScriptCommandStream({
                   </button>
                 )}
                 {hasMultipleSections && (
-                  <button
-                    type="button"
-                    onClick={collapsedSectionIds.size > 0 ? expandAllSections : collapseAllSections}
-                    className="rounded-md border border-border/70 bg-surface-container px-2.5 py-1 font-semibold text-muted-foreground hover:text-foreground hover:bg-surface-container-high transition-colors cursor-pointer"
-                  >
-                    {collapsedSectionIds.size > 0 ? '全部展开' : '全部折叠'}
-                  </button>
+                  <>
+                    {anySectionCollapsed && (
+                      <button
+                        type="button"
+                        onClick={expandAllSections}
+                        className="rounded-md border border-border/70 bg-surface-container px-2.5 py-1 font-semibold text-muted-foreground hover:text-foreground hover:bg-surface-container-high transition-colors cursor-pointer"
+                      >
+                        全部展开
+                      </button>
+                    )}
+                    {!allSectionsCollapsed && (
+                      <button
+                        type="button"
+                        onClick={collapseAllSections}
+                        className="rounded-md border border-border/70 bg-surface-container px-2.5 py-1 font-semibold text-muted-foreground hover:text-foreground hover:bg-surface-container-high transition-colors cursor-pointer"
+                      >
+                        全部折叠
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </>

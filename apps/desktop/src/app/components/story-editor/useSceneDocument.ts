@@ -102,11 +102,17 @@ export function useSceneDocument() {
   // ---------------------------------------------------------------------------
   // Node CRUD
   // ---------------------------------------------------------------------------
-  const insertNode = useCallback((type: WebGalCommandType, atIndex: number) => {
+  const insertNode = useCallback((type: WebGalCommandType, atIndex: number, initialContent?: string) => {
     const current = nodesRef.current;
     flushPendingHistory();
     pushHistory(current);
-    const { nodes: updated, inserted } = insertSceneNode(current, type, atIndex, Date.now().toString());
+    const { nodes: updated, inserted } = insertSceneNode(
+      current,
+      type,
+      atIndex,
+      Date.now().toString(),
+      initialContent,
+    );
     commitEditedNodes(updated);
     setSelectedNode(inserted);
   }, [commitEditedNodes, flushPendingHistory, pushHistory]);
