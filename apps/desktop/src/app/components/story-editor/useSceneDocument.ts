@@ -1,14 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { parseScene, serializeScene } from '../../lib/webgal-ipc';
 import type { WebGalCommandType, WebGalNode } from '../../lib/webgal-types';
 import { insertSceneNode, pasteSceneNode, reorderSceneNodes } from '../../lib/scene-editing';
-import { replaceNodeById } from './script-denoise';
+import { replaceNodeById, validateSingleLineWebGalSource } from './script-denoise';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
-export function useSceneDocument() {
-  const [nodes, setNodes] = useState<WebGalNode[]>([]);
+export function useSceneDocument(documentKey = '') {
+  const [nodes, setNodesState] = useState<WebGalNode[]>([]);
   const nodesRef = useRef<WebGalNode[]>([]);
+  const documentKeyRef = useRef(documentKey);
+  const documentVersionRef = useRef(0);
+  const applySourceTokenRef = useRef(0);
+  if (documentKeyRef.current !== documentKey) {
+    documentKeyRef.current = documentKey;
+    documentVersionRef.current += 1;
+  }
+
+  const setNodes = useCallback((action: SetStateAction<WebGalNode[]>) => {
+    documentVersionRef.current += 1;
+    setNodesState((prev) => {
+      const next = typeof action === 'function' ? action(prev) : action;
+      nodesRef.current = next;
+      return next;
+    });
+  }, []);
+
   const [selectedNode, setSelectedNode] = useState<WebGalNode | null>(null);
   const [scriptSource, setScriptSource] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -41,7 +58,7 @@ export function useSceneDocument() {
 
   const commitEditedNodes = useCallback((nextNodes: WebGalNode[]) => {
     nodesRef.current = nextNodes;
-    setNodes(nextNodes);
+    setNodesState(nextNodes);
     void syncScript(nextNodes);
     markDirty();
   }, [markDirty, syncScript]);
@@ -169,7 +186,7 @@ export function useSceneDocument() {
     });
     if (!nextSelected) return;
     nodesRef.current = updated;
-    setNodes(updated);
+    setNodesState(updated);
     setSelectedNode(nextSelected);
     void syncScript(updated);
     markDirty();
@@ -259,15 +276,38 @@ export function useSceneDocument() {
 
 
   const applyNodeSource = useCallback(
-    async (nodeId: string, source: string) => {
-      const trimmed = source.trim();
-      if (!trimmed) {
-        throw new Error('WebGAL 源码不能为空');
+    async (nodeId: string, source: string): Promise<boolean> => {
+      const validationError = validateSingleLineWebGalSource(source);
+      if (validationError) {
+        throw new Error(validationError);
       }
-      const parsed = await parseScene(trimmed);
+
+      const startKey = documentKeyRef.current;
+      const startVersion = documentVersionRef.current;
+      const requestId = ++applySourceTokenRef.current;
+      if (!nodesRef.current.some((node) => node.id === nodeId)) {
+        throw new Error('未找到对应的剧本行');
+      }
+
+      const parsed = await parseScene(source.trim());
+
+      // Discard stale async results if the author switched scenes, reloaded the
+      // document, or triggered a newer single-line source edit while parsing.
+      if (
+        documentKeyRef.current !== startKey
+        || documentVersionRef.current !== startVersion
+        || applySourceTokenRef.current !== requestId
+      ) {
+        return false;
+      }
+
       if (parsed.length === 0) {
         throw new Error('未能解析出有效的 WebGAL 指令');
       }
+      if (parsed.length > 1) {
+        throw new Error('单行源码仅支持单条 WebGAL 指令，请拆分到独立行后再应用。');
+      }
+
       const current = nodesRef.current;
       const replaced = replaceNodeById(current, nodeId, parsed);
       if (!replaced) {
@@ -277,6 +317,7 @@ export function useSceneDocument() {
       pushHistory(current);
       commitEditedNodes(replaced.nodes);
       setSelectedNode(replaced.primaryNode);
+      return true;
     },
     [commitEditedNodes, flushPendingHistory, pushHistory],
   );

@@ -65,6 +65,7 @@ import { useProjectSnapshots } from './story-editor/useProjectSnapshots';
 import { useProjectExport } from './story-editor/useProjectExport';
 import { getProjectEditorCommitCoordinator } from './story-editor/editor-commit-coordinator';
 import { editSceneLineInProject } from './story-editor/edit-scene-line';
+import { buildDraftPreviewNodes } from './story-editor/script-denoise';
 
 // Fixed auto-save cadence (ms). Auto-save is toggled on/off from the top-bar
 // switch; there is no user-configurable interval.
@@ -208,6 +209,7 @@ export function StoryEditor() {
   const [currentSceneName, setCurrentSceneName] = useState('start.txt');
 
   // Editor state
+  const documentKey = `${projectPath ?? ''}:${currentSceneName}`;
   const {
     nodes, setNodes, nodesRef,
     selectedNode, setSelectedNode,
@@ -221,7 +223,7 @@ export function StoryEditor() {
     commitEditedNodes, applySnippet, applyNodeSource,
     insertNode, createUnlockNode, updateSelectedNode,
     deleteSelectedNode, deleteNode, copyNode, cutNode, reorderNodes, pasteNode,
-  } = useSceneDocument();
+  } = useSceneDocument(documentKey);
   const {
     headers: sceneHeaders,
     links: sceneLinkMap,
@@ -231,6 +233,7 @@ export function StoryEditor() {
   } = useSceneGraphIndex(currentSceneName, nodes);
   const [scriptMode, setScriptMode] = useState<'compact' | 'stream' | 'script'>('compact');
   const showScript = scriptMode === 'script';
+  const scriptSourceEditedRef = useRef(false);
   const setShowScript = useCallback((show: boolean) => {
     setScriptMode((prev) => (show ? 'script' : prev === 'script' ? 'compact' : prev));
   }, []);
@@ -242,12 +245,39 @@ export function StoryEditor() {
   const agentDock = useAgentDock({
     sidePanelOpen: flowInspectorOpen,
   });
-  const runtimePreview = useRuntimePreview(projectPath, scriptSource, previewStarted);
 
   const selectedNodeIndex = useMemo(() => {
     if (!selectedNode) return -1;
     return nodes.findIndex((n) => n.id === selectedNode.id);
   }, [nodes, selectedNode]);
+
+  // When the scene has unsaved edits and a line is selected, build an in-memory
+  // preview slice aligned to that line so TEMP_SCENE reflects the draft instead
+  // of restarting at line 1 or jumping to stale disk line numbers.
+  const [draftPreviewSource, setDraftPreviewSource] = useState<string | null>(null);
+  const draftPreviewTokenRef = useRef(0);
+  useEffect(() => {
+    if (!dirty || selectedNodeIndex < 0 || showScript) {
+      setDraftPreviewSource(null);
+      return;
+    }
+    const token = ++draftPreviewTokenRef.current;
+    const previewNodes = buildDraftPreviewNodes(nodes, selectedNodeIndex);
+    void serializeScene(previewNodes)
+      .then((text) => {
+        if (draftPreviewTokenRef.current === token) {
+          setDraftPreviewSource(text);
+        }
+      })
+      .catch(() => {
+        if (draftPreviewTokenRef.current === token) {
+          setDraftPreviewSource(null);
+        }
+      });
+  }, [dirty, nodes, selectedNodeIndex, showScript]);
+
+  const effectivePreviewSource = dirty && draftPreviewSource !== null ? draftPreviewSource : scriptSource;
+  const runtimePreview = useRuntimePreview(projectPath, effectivePreviewSource, previewStarted);
 
   // One-shot request that scrolls a restored command into view.
   const [revealRequest, setRevealRequest] = useState<{ nodeId: string; token: number } | null>(
@@ -566,6 +596,7 @@ export function StoryEditor() {
         nodesRef.current = nodesToSave;
         setNodes(nodesToSave);
         setSelectedNode(null);
+        scriptSourceEditedRef.current = false;
       }
       if (projectPath) {
         // Save to project's game/scene/ directory
@@ -626,14 +657,40 @@ export function StoryEditor() {
     syncSceneBackgroundCard, nodesRef, setDirty, setNodes, setSaveStatus, setSelectedNode,
   ]);
 
+  const syncPreviewToDraftLine = useCallback(async (nodeIndex: number) => {
+    const token = ++draftPreviewTokenRef.current;
+    const previewNodes = buildDraftPreviewNodes(nodesRef.current, nodeIndex);
+    try {
+      const serialized = await serializeScene(previewNodes);
+      if (draftPreviewTokenRef.current !== token) return;
+      setDraftPreviewSource(serialized);
+      runtimePreview.previewDraft(serialized);
+    } catch {
+      // Keep the last valid preview frame if serialization fails.
+    }
+  }, [nodesRef, runtimePreview]);
+
   const jumpToNode = useCallback(async (index: number) => {
-    const scriptChanging = dirtyRef.current;
-    if (scriptChanging && !await handleSave()) return;
     recordPosition(currentSceneName, index);
     setPreviewLayout((prev) => (prev === 'hidden' ? preferredDockLayout : prev));
     setPreviewStarted(true);
+    if (dirtyRef.current && !autoSaveEnabled) {
+      await syncPreviewToDraftLine(index);
+      return;
+    }
+    const scriptChanging = dirtyRef.current;
+    if (scriptChanging && !await handleSave()) return;
     runtimePreview.jump(currentSceneName, index + 1, { scriptChanging });
-  }, [dirtyRef, handleSave, preferredDockLayout, recordPosition, runtimePreview, currentSceneName]);
+  }, [
+    autoSaveEnabled,
+    currentSceneName,
+    dirtyRef,
+    handleSave,
+    preferredDockLayout,
+    recordPosition,
+    runtimePreview,
+    syncPreviewToDraftLine,
+  ]);
 
   // Selecting any dialogue or staging row in the center stream updates the
   // right-pane 16:9 live game preview to match that line's runtime state.
@@ -645,6 +702,10 @@ export function StoryEditor() {
       if (nodeIndex < 0) return;
       setPreviewStarted(true);
       void (async () => {
+        if (dirtyRef.current && !autoSaveEnabled) {
+          await syncPreviewToDraftLine(nodeIndex);
+          return;
+        }
         const needsSave = dirtyRef.current && autoSaveEnabled;
         if (needsSave && !(await handleSave())) return;
         runtimePreview.jump(currentSceneName, nodeIndex + 1, { scriptChanging: needsSave });
@@ -659,6 +720,7 @@ export function StoryEditor() {
       projectPath,
       runtimePreview,
       setSelectedNode,
+      syncPreviewToDraftLine,
     ],
   );
 
@@ -881,6 +943,7 @@ export function StoryEditor() {
     // let B's (slower) load overwrite A's. Only the latest token may commit.
     const myToken = sceneLoadTokenRef.current + 1;
     sceneLoadTokenRef.current = myToken;
+    scriptSourceEditedRef.current = false;
     setCurrentSceneName(sceneName);
     setSceneDocumentReady(false);
     try {
@@ -927,11 +990,26 @@ export function StoryEditor() {
     const scriptChanging = dirtyRef.current || sceneFile !== currentSceneName;
     if (dirtyRef.current && !(await handleSave())) return;
     if (sceneFile !== currentSceneName) await handleSwitchSceneRef.current(sceneFile);
+    if (viewMode) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('view');
+      setSearchParams(next, { replace: true });
+    }
     recordPosition(sceneFile, nodeIndex);
     setPreviewLayout((prev) => (prev === 'hidden' ? preferredDockLayout : prev));
     setPreviewStarted(true);
     runtimePreview.jump(sceneFile, nodeIndex + 1, { scriptChanging });
-  }, [currentSceneName, dirtyRef, handleSave, preferredDockLayout, recordPosition, runtimePreview]);
+  }, [
+    currentSceneName,
+    dirtyRef,
+    handleSave,
+    preferredDockLayout,
+    recordPosition,
+    runtimePreview,
+    searchParams,
+    setSearchParams,
+    viewMode,
+  ]);
 
   // Edit one line of a scene file from the workflow node review.
   const editSceneLine = useCallback(
@@ -1111,14 +1189,31 @@ export function StoryEditor() {
     }
   }, [nodes, currentSceneName]);
 
-  // Handle node selection from scene index with auto-scroll to the node
-  const handleApplyScript = useCallback(async () => {
-    const parsed = await parseScene(scriptSource);
-    setNodes(parsed);
-    setSelectedNode(null);
-    setShowScript(false);
-    markDirty();
-  }, [scriptSource, markDirty, setNodes, setSelectedNode, setShowScript]);
+  // Apply full-scene WebGAL source edits before returning to the script stream
+  // so subsequent saves can never overwrite unapplied source edits.
+  const handleApplyScript = useCallback(async (targetMode: 'compact' | 'stream' = 'compact'): Promise<boolean> => {
+    try {
+      const parsed = await parseScene(scriptSource);
+      nodesRef.current = parsed;
+      setNodes(parsed);
+      setSelectedNode(null);
+      scriptSourceEditedRef.current = false;
+      setScriptMode(targetMode);
+      markDirty();
+      return true;
+    } catch (error) {
+      toast.error('无法应用源码更改', { description: describeError(error) });
+      return false;
+    }
+  }, [scriptSource, markDirty, nodesRef, setNodes, setSelectedNode]);
+
+  const handleReturnFromScriptSource = useCallback(async (targetMode: 'compact' | 'stream' = 'compact') => {
+    if (scriptSourceEditedRef.current) {
+      await handleApplyScript(targetMode);
+      return;
+    }
+    setScriptMode(targetMode);
+  }, [handleApplyScript]);
 
   const projectName = projectInfo?.config.Game_name || projectPath?.split(/[/\\]/).filter(Boolean).pop() || '未命名项目';
 
@@ -1511,13 +1606,18 @@ export function StoryEditor() {
               setSearchParams(next);
             }
             if (showScript && mode !== 'script') {
-              void handleApplyScript().then(() => setScriptMode(mode)).catch((error) => toast.error('源码无法应用', { description: describeError(error) }));
-            } else { setScriptMode(mode); }
+              void handleReturnFromScriptSource(mode);
+            } else {
+              setScriptMode(mode);
+            }
           }}
           onImport={workflowOwnsProject ? undefined : handleImport}
           onExport={() => { void handleExport(); }}
           onSnapshots={() => setSnapshotManagerOpen(true)}
-          onToggleScript={() => setShowScript(!showScript)}
+          onToggleScript={() => {
+            if (showScript) void handleReturnFromScriptSource('compact');
+            else setShowScript(true);
+          }}
           scriptMode={showScript}
           autoSave={autoSaveEnabled}
           onAutoSaveChange={setAutoSaveEnabled}
@@ -1537,7 +1637,7 @@ export function StoryEditor() {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {workflowOwnsProject && <div role="status" className="shrink-0 border-b border-primary/15 bg-primary/5 px-4 py-2 text-xs text-muted-foreground">{workflowSyncRequired ? '请先处理上方提示，再继续编辑。' : workflowRefreshing ? '正在同步生产结果…' : '工作流运行期间剧本只读，停止后可编辑。'}</div>}
               <div className={`editor-stage editor-stage-${previewLayout}`}>
-                <div className={`relative min-h-0 min-w-0 flex-1 flex-col ${previewLayout === 'large' ? 'hidden' : 'flex'}`}>
+                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                   <div
                     className={`min-h-0 flex-1 ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`}
                     ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}
@@ -1563,21 +1663,31 @@ export function StoryEditor() {
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => setScriptMode('compact')}
+                                onClick={() => { void handleReturnFromScriptSource('compact'); }}
                                 className="rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors"
                               >
                                 返回剧本流
                               </button>
                               <button
                                 type="button"
-                                onClick={handleApplyScript}
+                                onClick={() => { void handleApplyScript('compact'); }}
                                 className="shrink-0 rounded-md bg-primary px-3 py-1 text-primary-foreground font-semibold"
                               >
                                 应用更改
                               </button>
                             </div>
                           </div>
-                          <textarea value={scriptSource} onChange={(event) => { setScriptSource(event.target.value); markDirty(); }} className="min-h-0 w-full flex-1 resize-none bg-transparent p-4 text-sm leading-relaxed focus-ring-inset font-mono-family" spellCheck={false} aria-label="WebGAL 脚本编辑器" />
+                          <textarea
+                            value={scriptSource}
+                            onChange={(event) => {
+                              scriptSourceEditedRef.current = true;
+                              setScriptSource(event.target.value);
+                              markDirty();
+                            }}
+                            className="min-h-0 w-full flex-1 resize-none bg-transparent p-4 text-sm leading-relaxed focus-ring-inset font-mono-family"
+                            spellCheck={false}
+                            aria-label="WebGAL 脚本编辑器"
+                          />
                         </div>
                       ) : (
                         <ScriptCommandStream
@@ -1607,28 +1717,29 @@ export function StoryEditor() {
                       )}
                     </div>
 
-                    {/* Right pane: persistent 16:9 live preview + single-layer context panel */}
+                    {/* Right pane: single persistent RuntimePreviewPanel across all layouts + single-layer context panel */}
                     <WorkspaceRightPane
                       previewSlot={
-                        previewStarted && previewLayout === 'docked' ? (
-                          <RuntimePreviewPanel
-                            preview={runtimePreview}
-                            layout="docked"
-                            dockLayout={preferredDockLayout}
-                            height={bottomDockHeight}
-                            sceneName={currentSceneName}
-                            activeLineLabel={
-                              selectedNodeIndex >= 0
-                                ? `${currentSceneName} · 第 ${selectedNodeIndex + 1} 行`
-                                : undefined
-                            }
-                            dirty={dirty}
-                            onLayoutChange={changePreviewLayout}
-                            onSettings={() => setAppSettingsOpen(true)}
-                          />
-                        ) : (
-                          <div className="flex aspect-video w-full items-center justify-center bg-surface-container-low/60 px-4 text-center text-xs text-muted-foreground">
-                            {previewLayout === 'float' ? (
+                        <>
+                          {previewStarted && (
+                            <RuntimePreviewPanel
+                              preview={runtimePreview}
+                              layout={previewLayout}
+                              dockLayout={preferredDockLayout}
+                              height={bottomDockHeight}
+                              sceneName={currentSceneName}
+                              activeLineLabel={
+                                selectedNodeIndex >= 0
+                                  ? `${currentSceneName} · 第 ${selectedNodeIndex + 1} 行`
+                                  : undefined
+                              }
+                              dirty={dirty}
+                              onLayoutChange={changePreviewLayout}
+                              onSettings={() => setAppSettingsOpen(true)}
+                            />
+                          )}
+                          {previewLayout === 'float' && (
+                            <div className="flex aspect-video w-full items-center justify-center bg-surface-container-low/60 px-4 text-center text-xs text-muted-foreground">
                               <button
                                 type="button"
                                 onClick={() => changePreviewLayout('docked')}
@@ -1636,11 +1747,9 @@ export function StoryEditor() {
                               >
                                 停靠实时画面回右栏
                               </button>
-                            ) : (
-                              <span>实时画面准备中</span>
-                            )}
-                          </div>
-                        )
+                            </div>
+                          )}
+                        </>
                       }
                       selectedNode={selectedNode}
                       onUpdateNode={updateSelectedNode}
@@ -1705,23 +1814,6 @@ export function StoryEditor() {
                   >
                     <div className="editor-dock-resizer-line" />
                   </div>
-                )}
-                {previewStarted && previewLayout !== 'docked' && (
-                  <RuntimePreviewPanel
-                    preview={runtimePreview}
-                    layout={previewLayout}
-                    dockLayout={preferredDockLayout}
-                    height={bottomDockHeight}
-                    sceneName={currentSceneName}
-                    activeLineLabel={
-                      selectedNodeIndex >= 0
-                        ? `${currentSceneName} · 第 ${selectedNodeIndex + 1} 行`
-                        : undefined
-                    }
-                    dirty={dirty}
-                    onLayoutChange={changePreviewLayout}
-                    onSettings={() => setAppSettingsOpen(true)}
-                  />
                 )}
               </div>
               {viewMode !== 'worldline' && viewMode !== 'workflow' && previewLayout !== 'large' && (

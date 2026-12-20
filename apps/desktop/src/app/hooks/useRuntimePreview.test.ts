@@ -96,4 +96,24 @@ describe('live runtime preview', () => {
     expect(lastCall.data.message).toContain('setVar:linxia_trust=3;');
     expect(lastCall.data.message).toContain('林夏:重要决断。;');
   });
+
+  it('sends TEMP_SCENE immediately for previewDraft without jumping to stale disk lines', async () => {
+    const { result } = renderHook(() => useRuntimePreview('/project', '完整旧脚本;', true));
+    await waitFor(() => expect(PreviewSocket.instances).toHaveLength(1));
+    const socket = PreviewSocket.instances[0];
+    act(() => socket.onopen?.());
+    act(() => result.current.onFrameLoad());
+    act(() => socket.heartbeat());
+
+    act(() => {
+      result.current.previewDraft('changeBg:station.png -next;\n林夏:草稿新台词;');
+    });
+
+    const sent = socket.send.mock.calls.map(([raw]) => JSON.parse(raw as string).data);
+    expect(sent.some((msg) => msg.command === 0)).toBe(false);
+    expect(sent[sent.length - 1]).toMatchObject({
+      command: 6,
+      message: 'changeBg:station.png -next;\n林夏:草稿新台词;',
+    });
+  });
 });

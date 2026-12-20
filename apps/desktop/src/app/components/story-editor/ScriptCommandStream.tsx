@@ -59,6 +59,7 @@ import {
   formatInlineCue,
   partitionOpeningSetup,
   summarizeOpeningSetup,
+  validateSingleLineWebGalSource,
   type IndexedSceneNode,
 } from './script-denoise';
 
@@ -79,7 +80,7 @@ interface ScriptCommandStreamProps {
   onJumpToIndex?: (index: number) => void;
   onCreateUnlockNode?: (sourceNode: WebGalNode, atIndex: number) => void;
   onSerializeNode?: (node: WebGalNode) => Promise<string>;
-  onApplyNodeSource?: (nodeId: string, source: string) => Promise<void>;
+  onApplyNodeSource?: (nodeId: string, source: string) => Promise<boolean | void>;
   clipboardNode?: WebGalNode | null;
   characterColors?: Record<string, string>;
   characters?: Character[];
@@ -177,7 +178,7 @@ function InlineNodeSourceEditor({
 }: {
   node: WebGalNode;
   onSerializeNode: (node: WebGalNode) => Promise<string>;
-  onApplyNodeSource?: (nodeId: string, source: string) => Promise<void>;
+  onApplyNodeSource?: (nodeId: string, source: string) => Promise<boolean | void>;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -209,6 +210,11 @@ function InlineNodeSourceEditor({
 
   const handleApply = async () => {
     if (!onApplyNodeSource) return;
+    const validationError = validateSingleLineWebGalSource(draft);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -250,14 +256,17 @@ function InlineNodeSourceEditor({
           </button>
         </div>
       </div>
-      <input
-        type="text"
+      <textarea
+        rows={1}
         aria-label="单行 WebGAL 源码"
         value={loading ? '正在加载源码…' : draft}
         disabled={loading || saving || !onApplyNodeSource}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          if (error) setError(null);
+        }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && onApplyNodeSource) {
+          if (event.key === 'Enter' && !event.shiftKey && onApplyNodeSource) {
             event.preventDefault();
             void handleApply();
           } else if (event.key === 'Escape') {
@@ -266,7 +275,7 @@ function InlineNodeSourceEditor({
           }
         }}
         spellCheck={false}
-        className="w-full rounded-md border border-border bg-surface-container-lowest px-2.5 py-1.5 font-mono-family text-xs text-foreground focus:border-primary/60 focus:outline-none disabled:opacity-70"
+        className="w-full resize-none rounded-md border border-border bg-surface-container-lowest px-2.5 py-1.5 font-mono-family text-xs leading-relaxed text-foreground focus:border-primary/60 focus:outline-none disabled:opacity-70"
       />
       {error && (
         <p role="alert" className="mt-1 text-[11px] text-destructive">
@@ -293,10 +302,10 @@ interface ScriptRowProps {
   characterInherited?: boolean;
   continuationLines?: WebGalNode[];
   selectedNodeId?: string;
-  sourceExpanded: boolean;
+  expandedSourceNodeId: string | null;
   onToggleSource: (nodeId: string) => void;
   onSerializeNode: (node: WebGalNode) => Promise<string>;
-  onApplyNodeSource?: (nodeId: string, source: string) => Promise<void>;
+  onApplyNodeSource?: (nodeId: string, source: string) => Promise<boolean | void>;
   onSelectNode: (node: WebGalNode) => void;
   onInsertNode: (type: WebGalCommandType, atIndex: number) => void;
   onDeleteNode?: (nodeId: string) => void;
@@ -327,7 +336,7 @@ function ScriptCommandCard({
   characterInherited,
   continuationLines,
   selectedNodeId,
-  sourceExpanded,
+  expandedSourceNodeId,
   onToggleSource,
   onSerializeNode,
   onApplyNodeSource,
@@ -346,6 +355,14 @@ function ScriptCommandCard({
   projectPath,
 }: ScriptRowProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const groupNodes = useMemo(
+    () => [node, ...(continuationLines ?? [])],
+    [continuationLines, node],
+  );
+  const activeSourceNode =
+    groupNodes.find((candidate) => candidate.id === selectedNodeId) ?? node;
+  const expandedNode =
+    groupNodes.find((candidate) => candidate.id === expandedSourceNodeId) ?? null;
 
   const [{ isDragging }, drag, preview] = useDrag({
     type: CMD_ITEM,
@@ -559,7 +576,7 @@ function ScriptCommandCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onToggleSource(node.id);
+                  onToggleSource(activeSourceNode.id);
                 }}
                 className="rounded p-1 text-muted-foreground hover:bg-surface-container-low hover:text-foreground"
                 title="WebGAL 源码"
@@ -590,7 +607,7 @@ function ScriptCommandCard({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem onClick={() => onToggleSource(node.id)}>
+                  <DropdownMenuItem onClick={() => onToggleSource(activeSourceNode.id)}>
                     <Code2 className="h-4 w-4" /> WebGAL 源码
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
@@ -647,7 +664,7 @@ function ScriptCommandCard({
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-40">
-          <ContextMenuItem onClick={() => onToggleSource(node.id)} className="gap-2 text-xs">
+          <ContextMenuItem onClick={() => onToggleSource(activeSourceNode.id)} className="gap-2 text-xs">
             <Code2 className="h-3.5 w-3.5" /> WebGAL 源码
           </ContextMenuItem>
           <ContextMenuSeparator />
@@ -694,13 +711,13 @@ function ScriptCommandCard({
           )}
         </ContextMenuContent>
       </ContextMenu>
-      {sourceExpanded && (
+      {expandedNode && (
         <div className="max-w-3xl">
           <InlineNodeSourceEditor
-            node={node}
+            node={expandedNode}
             onSerializeNode={onSerializeNode}
             onApplyNodeSource={onApplyNodeSource}
-            onClose={() => onToggleSource(node.id)}
+            onClose={() => onToggleSource(expandedNode.id)}
           />
         </div>
       )}
@@ -730,7 +747,7 @@ function ScriptFlowRow({
   characterInherited,
   continuationLines,
   selectedNodeId,
-  sourceExpanded,
+  expandedSourceNodeId,
   onToggleSource,
   onSerializeNode,
   onApplyNodeSource,
@@ -749,6 +766,14 @@ function ScriptFlowRow({
   projectPath,
 }: ScriptRowProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const groupNodes = useMemo(
+    () => [node, ...(continuationLines ?? [])],
+    [continuationLines, node],
+  );
+  const activeSourceNode =
+    groupNodes.find((candidate) => candidate.id === selectedNodeId) ?? node;
+  const expandedNode =
+    groupNodes.find((candidate) => candidate.id === expandedSourceNodeId) ?? null;
 
   const [{ isDragging }, drag, preview] = useDrag({
     type: CMD_ITEM,
@@ -905,28 +930,68 @@ function ScriptFlowRow({
                 </div>
               )}
 
+              {expandedSourceNodeId === node.id && (
+                <InlineNodeSourceEditor
+                  node={node}
+                  onSerializeNode={onSerializeNode}
+                  onApplyNodeSource={onApplyNodeSource}
+                  onClose={() => onToggleSource(node.id)}
+                />
+              )}
+
               {continuationLines && continuationLines.length > 0 && (
                 <div className="mt-1 space-y-1">
                   {continuationLines.map((lineNode) => {
                     const lineSelected = selectedNodeId === lineNode.id;
+                    const lineSourceExpanded = expandedSourceNodeId === lineNode.id;
                     return (
-                      <button
-                        type="button"
-                        aria-pressed={lineSelected}
-                        data-node-id={lineNode.id}
-                        key={lineNode.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectNode(lineNode);
-                        }}
-                        className={`block w-full rounded py-0.5 text-left text-sm leading-relaxed whitespace-pre-wrap transition-colors ${
-                          lineSelected
-                            ? 'font-medium text-primary'
-                            : 'text-foreground/90 hover:text-foreground'
-                        }`}
-                      >
-                        {lineNode.content || '……'}
-                      </button>
+                      <div key={lineNode.id} className="group/cont">
+                        <div className="flex items-start gap-2">
+                          <button
+                            type="button"
+                            aria-pressed={lineSelected}
+                            data-node-id={lineNode.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectNode(lineNode);
+                            }}
+                            className={`block min-w-0 flex-1 rounded py-0.5 text-left text-sm leading-relaxed whitespace-pre-wrap transition-colors ${
+                              lineSelected
+                                ? 'font-medium text-primary'
+                                : 'text-foreground/90 hover:text-foreground'
+                            }`}
+                          >
+                            {lineNode.content || '……'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleSource(lineNode.id);
+                            }}
+                            aria-expanded={lineSourceExpanded}
+                            aria-label="续接台词 WebGAL 源码"
+                            title="查看或编辑此句 WebGAL 源码"
+                            className={`mt-0.5 shrink-0 rounded p-1 transition-all ${
+                              lineSourceExpanded
+                                ? 'bg-primary/12 text-primary opacity-100'
+                                : lineSelected
+                                  ? 'text-muted-foreground opacity-100 hover:bg-surface-container hover:text-foreground'
+                                  : 'text-muted-foreground opacity-0 group-hover/cont:opacity-100 group-focus-within/cont:opacity-100 hover:bg-surface-container hover:text-foreground'
+                            }`}
+                          >
+                            <Code2 className="size-3" />
+                          </button>
+                        </div>
+                        {lineSourceExpanded && (
+                          <InlineNodeSourceEditor
+                            node={lineNode}
+                            onSerializeNode={onSerializeNode}
+                            onApplyNodeSource={onApplyNodeSource}
+                            onClose={() => onToggleSource(lineNode.id)}
+                          />
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -936,7 +1001,7 @@ function ScriptFlowRow({
             {/* Quiet hover/selected row actions */}
             <div
               className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
-                selected || sourceExpanded
+                selected || Boolean(expandedNode)
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
               }`}
@@ -959,11 +1024,11 @@ function ScriptFlowRow({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onToggleSource(node.id);
+                  onToggleSource(activeSourceNode.id);
                 }}
-                aria-expanded={sourceExpanded}
+                aria-expanded={expandedSourceNodeId === activeSourceNode.id}
                 className={`rounded p-1 transition-colors ${
-                  sourceExpanded
+                  expandedSourceNodeId === activeSourceNode.id
                     ? 'bg-primary/12 text-primary'
                     : 'text-muted-foreground hover:bg-surface-container hover:text-foreground'
                 }`}
@@ -995,7 +1060,7 @@ function ScriptFlowRow({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem onClick={() => onToggleSource(node.id)}>
+                  <DropdownMenuItem onClick={() => onToggleSource(activeSourceNode.id)}>
                     <Code2 className="h-4 w-4" /> WebGAL 源码
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
@@ -1052,7 +1117,7 @@ function ScriptFlowRow({
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-40">
-          <ContextMenuItem onClick={() => onToggleSource(node.id)} className="gap-2 text-xs">
+          <ContextMenuItem onClick={() => onToggleSource(activeSourceNode.id)} className="gap-2 text-xs">
             <Code2 className="h-3.5 w-3.5" /> WebGAL 源码
           </ContextMenuItem>
           <ContextMenuSeparator />
@@ -1099,17 +1164,6 @@ function ScriptFlowRow({
           )}
         </ContextMenuContent>
       </ContextMenu>
-
-      {sourceExpanded && (
-        <div className="pl-2 sm:pl-[7.75rem] pr-2">
-          <InlineNodeSourceEditor
-            node={node}
-            onSerializeNode={onSerializeNode}
-            onApplyNodeSource={onApplyNodeSource}
-            onClose={() => onToggleSource(node.id)}
-          />
-        </div>
-      )}
     </div>
   );
 }
@@ -1436,7 +1490,7 @@ export function ScriptCommandStream({
       characterInherited,
       continuationLines,
       selectedNodeId: selectedNode?.id,
-      sourceExpanded: expandedSourceNodeId === node.id,
+      expandedSourceNodeId,
       onToggleSource: toggleSourceEditor,
       onSerializeNode: serializeSingleNode,
       onApplyNodeSource,

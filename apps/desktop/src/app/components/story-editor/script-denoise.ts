@@ -203,6 +203,108 @@ export function formatInlineCue(
   }
 }
 
+const PREVIEW_STATE_COMMAND_TYPES: ReadonlySet<WebGalCommandType> = new Set([
+  'setVar',
+  'changeBg',
+  'changeFigure',
+  'miniAvatar',
+  'bgm',
+  'setTextbox',
+  'setAnimation',
+  'setTransform',
+]);
+
+/**
+ * Validates single-line WebGAL source input before parsing so multi-line pastes
+ * or trailing content after an unescaped semicolon are never silently truncated.
+ */
+export function validateSingleLineWebGalSource(source: string): string | null {
+  const trimmed = source.trim();
+  if (!trimmed) {
+    return 'WebGAL 源码不能为空';
+  }
+  if (/[\r\n]/.test(trimmed)) {
+    return '单行源码仅支持单条 WebGAL 指令，请勿粘贴多行内容；如需编辑多行请打开整场脚本源码。';
+  }
+  if (trimmed.startsWith(';')) {
+    return null;
+  }
+
+  let escaped = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === ';') {
+      const trailing = trimmed.slice(i + 1).trim();
+      if (trailing.length > 0) {
+        return '单行源码不支持在分号后保留额外指令或行尾注释（保存时会丢失），请拆分到独立行后再应用。';
+      }
+      break;
+    }
+  }
+  return null;
+}
+
+/**
+ * Builds an in-memory WebGAL node sequence that fast-forwards all preceding
+ * visual/audio/variable state commands (`-next`) up to `targetIndex` so the
+ * runtime preview matches an unsaved draft at that exact line.
+ */
+export function buildDraftPreviewNodes(
+  nodes: WebGalNode[],
+  targetIndex: number,
+): WebGalNode[] {
+  if (targetIndex < 0 || targetIndex >= nodes.length) {
+    return nodes;
+  }
+
+  const previewNodes: WebGalNode[] = [];
+  let activeSpeaker = '';
+
+  for (let i = 0; i < targetIndex; i += 1) {
+    const node = nodes[i];
+    if (node.type === 'dialogue') {
+      const speaker = node.character?.trim();
+      if (speaker) activeSpeaker = speaker;
+      continue;
+    }
+    if (!PREVIEW_STATE_COMMAND_TYPES.has(node.type)) {
+      continue;
+    }
+    const hasNextFlag = node.flags.some((flag) => flag.key === 'next');
+    previewNodes.push({
+      ...node,
+      next: true,
+      flags: hasNextFlag ? node.flags : [...node.flags, { key: 'next', value: true }],
+    });
+  }
+
+  const target = nodes[targetIndex];
+  const resolvedTarget: WebGalNode =
+    target.type === 'dialogue' && !target.character?.trim() && activeSpeaker
+      ? {
+          ...target,
+          character: activeSpeaker,
+          next: false,
+          flags: target.flags.filter((flag) => flag.key !== 'next'),
+        }
+      : {
+          ...target,
+          next: false,
+          flags: target.flags.filter((flag) => flag.key !== 'next'),
+        };
+
+  previewNodes.push(resolvedTarget);
+  return previewNodes;
+}
+
 /**
  * Replaces one node in-place by ID using parsed WebGAL replacement nodes.
  * Preserves the exact order of all surrounding nodes (including hidden metadata
@@ -217,8 +319,8 @@ export function replaceNodeById(
   const targetIndex = nodes.findIndex((node) => node.id === targetNodeId);
   if (targetIndex < 0) return null;
 
+  // Keep targetNodeId in usedIds because offset 0 reuses it.
   const usedIds = new Set(nodes.map((node) => node.id));
-  usedIds.delete(targetNodeId);
 
   let nextSeq = 1;
   const allocateId = (): string => {

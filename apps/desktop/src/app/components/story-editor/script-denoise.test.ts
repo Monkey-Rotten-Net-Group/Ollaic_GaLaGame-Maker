@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { WebGalNode } from '../../lib/webgal-types';
 import {
+  buildDraftPreviewNodes,
   formatInlineCue,
   partitionOpeningSetup,
   replaceNodeById,
   summarizeOpeningSetup,
+  validateSingleLineWebGalSource,
 } from './script-denoise';
 
 function makeNode(partial: Partial<WebGalNode> & { id: string; type: WebGalNode['type'] }): WebGalNode {
@@ -91,5 +93,59 @@ describe('replaceNodeById', () => {
     const nodes = [makeNode({ id: 'd1', type: 'dialogue', content: 'hi' })];
     expect(replaceNodeById(nodes, 'd1', [])).toBeNull();
     expect(replaceNodeById(nodes, 'missing', nodes)).toBeNull();
+  });
+
+  it('allocates unique IDs when replacing node "1" with multiple nodes', () => {
+    const nodes = [
+      makeNode({ id: '1', type: 'dialogue', content: '第一句' }),
+      makeNode({ id: '2', type: 'dialogue', content: '第二句' }),
+    ];
+    const replacement = [
+      makeNode({ id: 'tmp-a', type: 'dialogue', content: '拆句 A' }),
+      makeNode({ id: 'tmp-b', type: 'dialogue', content: '拆句 B' }),
+    ];
+
+    const result = replaceNodeById(nodes, '1', replacement);
+    expect(result).not.toBeNull();
+    const ids = result!.nodes.map((node) => node.id);
+    expect(new Set(ids).size).toBe(3);
+    expect(ids[0]).toBe('1');
+  });
+});
+
+describe('validateSingleLineWebGalSource', () => {
+  it('accepts valid single-line commands, escaped semicolons, and comment lines', () => {
+    expect(validateSingleLineWebGalSource('林夏:你好。;')).toBeNull();
+    expect(validateSingleLineWebGalSource('林夏:停顿\\;继续。;')).toBeNull();
+    expect(validateSingleLineWebGalSource('; 注释;允许分号')).toBeNull();
+    expect(validateSingleLineWebGalSource('changeBg:station.png -next;')).toBeNull();
+  });
+
+  it('rejects empty, multi-line, and trailing-after-semicolon inputs', () => {
+    expect(validateSingleLineWebGalSource('   ')).toMatch(/不能为空/);
+    expect(validateSingleLineWebGalSource('林夏:第一句;\n林夏:第二句;')).toMatch(/多行/);
+    expect(validateSingleLineWebGalSource('林夏:你好;保留备注')).toMatch(/分号后/);
+    expect(validateSingleLineWebGalSource('林夏:第一句;林夏:第二句;')).toMatch(/分号后/);
+  });
+});
+
+describe('buildDraftPreviewNodes', () => {
+  it('fast-forwards preceding state commands and preserves inherited speaker on continuation target', () => {
+    const nodes: WebGalNode[] = [
+      makeNode({ id: '1', type: 'setVar', varName: 'trust', varValue: '2' }),
+      makeNode({ id: '2', type: 'changeBg', asset: 'station.png' }),
+      makeNode({ id: '3', type: 'dialogue', character: '林夏', content: '第一句。' }),
+      makeNode({ id: '4', type: 'changeFigure', asset: 'linxia_happy.png' }),
+      makeNode({ id: '5', type: 'dialogue', content: '续接第二句。' }),
+      makeNode({ id: '6', type: 'dialogue', character: '陆川', content: '后续台词。' }),
+    ];
+
+    const preview = buildDraftPreviewNodes(nodes, 4);
+    expect(preview.map((n) => [n.id, n.type, n.next, n.character])).toEqual([
+      ['1', 'setVar', true, undefined],
+      ['2', 'changeBg', true, undefined],
+      ['4', 'changeFigure', true, undefined],
+      ['5', 'dialogue', false, '林夏'],
+    ]);
   });
 });

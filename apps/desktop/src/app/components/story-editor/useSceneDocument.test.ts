@@ -1,6 +1,18 @@
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WebGalNode } from '../../lib/webgal-types';
+import { parseScene, serializeScene } from '../../lib/webgal-ipc';
 import { useSceneDocument } from './useSceneDocument';
+
+vi.mock('../../lib/webgal-ipc', () => ({
+  parseScene: vi.fn(),
+  serializeScene: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(serializeScene).mockResolvedValue('');
+});
 
 describe('useSceneDocument', () => {
   it('keeps edits and undo history behind the document interface', () => {
@@ -51,5 +63,85 @@ describe('useSceneDocument', () => {
     expect(new Set(result.current.nodes.map((node) => node.id)).size).toBe(2);
     act(() => result.current.undo());
     expect(result.current.nodes).toEqual([first, second]);
+  });
+
+  it('discards stale applyNodeSource results when switching scenes mid-parse', async () => {
+    let resolveParse!: (nodes: WebGalNode[]) => void;
+    vi.mocked(parseScene).mockImplementationOnce(
+      () => new Promise<WebGalNode[]>((resolve) => { resolveParse = resolve; }),
+    );
+
+    const sceneANode: WebGalNode = {
+      id: '1',
+      type: 'dialogue',
+      character: '林夏',
+      content: '场次 A 原句',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    };
+    const sceneBNode: WebGalNode = {
+      id: '1',
+      type: 'dialogue',
+      character: '陆川',
+      content: '场次 B 原句',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    };
+
+    const { result, rerender } = renderHook(
+      ({ sceneKey }) => useSceneDocument(sceneKey),
+      { initialProps: { sceneKey: '/proj:scene_a.txt' } },
+    );
+
+    act(() => {
+      result.current.setNodes([sceneANode]);
+      result.current.setDirty(false);
+    });
+
+    let applyPromise!: Promise<boolean>;
+    act(() => {
+      applyPromise = result.current.applyNodeSource('1', '林夏:场次 A 修改后;');
+    });
+
+    // Switch to scene B before parseScene resolves.
+    rerender({ sceneKey: '/proj:scene_b.txt' });
+    act(() => {
+      result.current.setNodes([sceneBNode]);
+      result.current.setDirty(false);
+    });
+
+    let applied = true;
+    await act(async () => {
+      resolveParse([{ ...sceneANode, content: '场次 A 修改后' }]);
+      applied = await applyPromise;
+    });
+
+    expect(applied).toBe(false);
+    expect(result.current.nodes).toEqual([sceneBNode]);
+    expect(result.current.dirty).toBe(false);
+  });
+
+  it('rejects multi-line or trailing-comment single-line source without calling parseScene', async () => {
+    const { result } = renderHook(() => useSceneDocument('/proj:start.txt'));
+    const node: WebGalNode = {
+      id: '1',
+      type: 'dialogue',
+      character: '林夏',
+      content: '原句',
+      flags: [],
+      position: { x: 0, y: 0 },
+      connections: [],
+    };
+    act(() => result.current.setNodes([node]));
+
+    await expect(
+      result.current.applyNodeSource('1', '林夏:你好;行尾备注'),
+    ).rejects.toThrow(/分号后/);
+    await expect(
+      result.current.applyNodeSource('1', '林夏:第一句;\n林夏:第二句;'),
+    ).rejects.toThrow(/多行/);
+    expect(parseScene).not.toHaveBeenCalled();
   });
 });
