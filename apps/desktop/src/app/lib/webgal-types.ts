@@ -204,18 +204,23 @@ export function isMetadataComment(node: WebGalNode): boolean {
  */
 const MACHINE_COMMENT_PREFIXES = [
   'Ollaic Agent scene:',
-  'Planned assets in this production:',
+  'Planned assets',
   'Ollaic Scene Staging',
   'ollaic-asset-task:',
   'ollaic-background-staging:',
   'ollaic-figure-staging:',
 ];
 
+const MACHINE_COMMENT_PATTERN = /^(?:ollaic-[a-z0-9-]+-staging:|COMMENT\b)/i;
+
 /** Returns true if a comment node is a machine-written production marker. */
 export function isMachineComment(node: WebGalNode): boolean {
   if (node.type !== 'comment') return false;
   const content = node.content.trim();
-  return MACHINE_COMMENT_PREFIXES.some((prefix) => content.startsWith(prefix));
+  return (
+    MACHINE_COMMENT_PREFIXES.some((prefix) => content.startsWith(prefix))
+    || MACHINE_COMMENT_PATTERN.test(content)
+  );
 }
 
 /** A scene-to-scene jump derived from a node in the source scene. */

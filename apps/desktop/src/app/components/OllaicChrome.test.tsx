@@ -87,3 +87,40 @@ it('keeps file commands, snapshots, source view and autosave reachable in the ov
   await user.click(screen.getByRole('menuitemcheckbox', { name: '自动保存' }));
   expect(onAutoSaveChange).toHaveBeenCalledWith(false);
 });
+
+it('folds undo, redo, scene manager, and settings into the overflow menu', async () => {
+  const user = userEvent.setup();
+  const onUndo = vi.fn();
+  const onRedo = vi.fn();
+  const onOpenSceneManager = vi.fn();
+  const onSettings = vi.fn();
+
+  render(
+    <MemoryRouter>
+      <OllaicTopBar
+        projectId="project"
+        currentFile="start.txt"
+        scenes={['start.txt']}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        onOpenSceneManager={onOpenSceneManager}
+        onSettings={onSettings}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole('button', { name: '剧情' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '撤销' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '设置' })).not.toBeInTheDocument();
+
+  for (const [pattern, callback] of [
+    [/^撤销/, onUndo],
+    [/^重做/, onRedo],
+    ['场景管理', onOpenSceneManager],
+    ['应用设置', onSettings],
+  ] as const) {
+    await user.click(screen.getByRole('button', { name: '文件与编辑操作' }));
+    await user.click(screen.getByRole('menuitem', { name: pattern }));
+    expect(callback).toHaveBeenCalledTimes(1);
+  }
+});

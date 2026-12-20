@@ -572,6 +572,19 @@
     border-left: 1px solid var(--border);
   }
 
+  .editor-preview-pane.editor-preview-docked {
+    flex: 0 0 auto;
+    border-left: 0;
+  }
+
+  .editor-preview-pane.editor-preview-large {
+    position: fixed;
+    inset: var(--workspace-topbar-height, 84px) 0 0 0;
+    z-index: 45;
+    border-left: 0;
+    background: var(--surface-container-lowest);
+  }
+
   .editor-stage-split {
     flex-direction: column;
   }

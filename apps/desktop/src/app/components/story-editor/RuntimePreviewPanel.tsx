@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 
-export type PreviewLayout = 'hidden' | 'split' | 'float' | 'large';
+export type PreviewLayout = 'hidden' | 'docked' | 'split' | 'float' | 'large';
 
 const STORAGE_KEY = 'ollaic_webgal_preview_float';
 const DEFAULT_WIDTH = 640;
@@ -76,12 +76,13 @@ function loadInitialGeometry(): FloatGeometry {
   return fitGeometry({ x: defaultX, y: defaultY, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
 }
 
-export function RuntimePreviewPanel({ preview, layout, dockLayout = 'split', height, sceneName, dirty, onLayoutChange, onSettings }: {
+export function RuntimePreviewPanel({ preview, layout, dockLayout = 'split', height, sceneName, activeLineLabel, dirty, onLayoutChange, onSettings }: {
   preview: ReturnType<typeof useRuntimePreview>;
   layout: PreviewLayout;
-  dockLayout?: 'split' | 'float';
+  dockLayout?: 'docked' | 'split' | 'float';
   height?: number;
   sceneName: string;
+  activeLineLabel?: string;
   dirty: boolean;
   onLayoutChange: (layout: PreviewLayout) => void;
   onSettings: () => void;
@@ -223,11 +224,15 @@ export function RuntimePreviewPanel({ preview, layout, dockLayout = 'split', hei
 
       <section
         aria-label="实时预览区域"
-        className={`editor-preview-pane ${layout === 'hidden' ? 'hidden' : ''} ${layout === 'float' ? 'editor-preview-floating' : ''}`}
+        className={`editor-preview-pane ${layout === 'hidden' ? 'hidden' : ''} ${layout === 'float' ? 'editor-preview-floating' : ''} ${layout === 'docked' ? 'editor-preview-docked' : ''} ${layout === 'large' ? 'editor-preview-large' : ''}`}
         style={panelStyle}
       >
         <header
-          className={`flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface-container-lowest px-3 ${layout === 'float' ? 'cursor-grab active:cursor-grabbing' : ''}`}
+          className={`flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 ${
+            layout === 'docked'
+              ? 'h-9 bg-surface-container-low/50'
+              : 'h-11 bg-surface-container-lowest'
+          } ${layout === 'float' ? 'cursor-grab active:cursor-grabbing' : ''}`}
           onMouseDown={handleHeaderMouseDown}
           onDoubleClick={(event) => {
             if ((event.target as HTMLElement).closest('button')) return;
@@ -237,8 +242,10 @@ export function RuntimePreviewPanel({ preview, layout, dockLayout = 'split', hei
         >
           <div className="flex min-w-0 items-center gap-2 text-xs">
             <span className={`size-1.5 shrink-0 rounded-full ${preview.ready ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-            <strong className="shrink-0">实时预览</strong>
-            <span className="truncate text-muted-foreground" title={sceneName}>{dirty ? '当前草稿' : sceneName}</span>
+            <strong className="shrink-0">{layout === 'docked' ? '实时画面' : '实时预览'}</strong>
+            <span className="truncate text-muted-foreground" title={sceneName}>
+              {activeLineLabel ? activeLineLabel : dirty ? '当前草稿' : sceneName}
+            </span>
             {layout === 'float' && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -312,13 +319,13 @@ export function RuntimePreviewPanel({ preview, layout, dockLayout = 'split', hei
               <button
                 type="button"
                 className="ollaic-icon-button"
-                onClick={() => onLayoutChange('split')}
-                aria-label="吸附到底部底栏"
-                title="吸附到编辑器左下方"
+                onClick={() => onLayoutChange(dockLayout === 'docked' ? 'docked' : 'split')}
+                aria-label={dockLayout === 'docked' ? '停靠到右栏' : '吸附到底部底栏'}
+                title={dockLayout === 'docked' ? '停靠到右栏' : '吸附到编辑器左下方'}
               >
                 <PanelBottom className="size-4" />
               </button>
-            ) : layout === 'split' ? (
+            ) : layout === 'split' || layout === 'docked' ? (
               <button
                 type="button"
                 className="ollaic-icon-button"
@@ -341,33 +348,45 @@ export function RuntimePreviewPanel({ preview, layout, dockLayout = 'split', hei
               {layout === 'large' ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
             </button>
 
-            {/* 收起 / 关闭 */}
-            <button
-              type="button"
-              className="ollaic-icon-button"
-              onClick={() => onLayoutChange('hidden')}
-              aria-label="收起预览"
-              title="收起预览"
-            >
-              <X className="size-4" />
-            </button>
+            {/* 收起 / 关闭（常驻右栏模式下保持常驻） */}
+            {layout !== 'docked' && (
+              <button
+                type="button"
+                className="ollaic-icon-button"
+                onClick={() => onLayoutChange('hidden')}
+                aria-label="收起预览"
+                title="收起预览"
+              >
+                <X className="size-4" />
+              </button>
+            )}
           </div>
         </header>
 
         {/* Keep the engine mounted while collapsed to preserve playback state. */}
-          <div hidden={collapsed} className={collapsed ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
+          <div hidden={collapsed} className={collapsed ? 'hidden' : layout === 'docked' ? 'flex shrink-0 flex-col' : 'flex min-h-0 flex-1 flex-col'}>
             <div
-              className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#0b0f19] p-2"
-              style={{ containerType: 'size' }}
+              className={`relative flex items-center justify-center overflow-hidden bg-[#0b0f19] ${
+                layout === 'docked' ? 'aspect-video w-full' : 'min-h-0 flex-1 p-2'
+              }`}
+              style={layout === 'docked' ? undefined : { containerType: 'size' }}
             >
               {preview.url && (
                 <div
-                  className="relative flex items-center justify-center overflow-hidden rounded bg-black shadow-2xl ring-1 ring-white/10"
-                  style={{
-                    width: 'min(100cqw, calc(100cqh * 16 / 9))',
-                    height: 'min(100cqh, calc(100cqw * 9 / 16))',
-                    aspectRatio: '16 / 9',
-                  }}
+                  className={
+                    layout === 'docked'
+                      ? 'relative h-full w-full overflow-hidden bg-black'
+                      : 'relative flex items-center justify-center overflow-hidden rounded bg-black shadow-2xl ring-1 ring-white/10'
+                  }
+                  style={
+                    layout === 'docked'
+                      ? undefined
+                      : {
+                          width: 'min(100cqw, calc(100cqh * 16 / 9))',
+                          height: 'min(100cqh, calc(100cqw * 9 / 16))',
+                          aspectRatio: '16 / 9',
+                        }
+                  }
                 >
                   <iframe
                     key={`${preview.url}:${preview.revision}`}

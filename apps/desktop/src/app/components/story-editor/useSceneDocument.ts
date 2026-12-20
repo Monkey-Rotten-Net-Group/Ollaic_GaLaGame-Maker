@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { serializeScene } from '../../lib/webgal-ipc';
+import { parseScene, serializeScene } from '../../lib/webgal-ipc';
 import type { WebGalCommandType, WebGalNode } from '../../lib/webgal-types';
 import { insertSceneNode, pasteSceneNode, reorderSceneNodes } from '../../lib/scene-editing';
+import { replaceNodeById } from './script-denoise';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -257,6 +258,29 @@ export function useSceneDocument() {
 
 
 
+  const applyNodeSource = useCallback(
+    async (nodeId: string, source: string) => {
+      const trimmed = source.trim();
+      if (!trimmed) {
+        throw new Error('WebGAL 源码不能为空');
+      }
+      const parsed = await parseScene(trimmed);
+      if (parsed.length === 0) {
+        throw new Error('未能解析出有效的 WebGAL 指令');
+      }
+      const current = nodesRef.current;
+      const replaced = replaceNodeById(current, nodeId, parsed);
+      if (!replaced) {
+        throw new Error('未找到对应的剧本行');
+      }
+      flushPendingHistory();
+      pushHistory(current);
+      commitEditedNodes(replaced.nodes);
+      setSelectedNode(replaced.primaryNode);
+    },
+    [commitEditedNodes, flushPendingHistory, pushHistory],
+  );
+
   return {
     nodes,
     setNodes,
@@ -286,5 +310,6 @@ export function useSceneDocument() {
     reorderNodes,
     pasteNode,
     applySnippet,
+    applyNodeSource,
   };
 }

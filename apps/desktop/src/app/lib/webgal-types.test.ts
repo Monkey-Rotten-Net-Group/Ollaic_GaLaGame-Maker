@@ -16,10 +16,13 @@ describe('isMachineComment', () => {
   it.each([
     'Ollaic Agent scene: 听见回声',
     'Planned assets in this production: 5',
+    'Planned assets: bg_01.png',
     'Ollaic Scene Staging',
     'ollaic-asset-task:figure_protagonist_default',
     'ollaic-background-staging:changeBg:bg_opening.png -next;',
     'ollaic-figure-staging:changeFigure:none -id=heroine -right;',
+    'ollaic-bgm-staging:bgm:rain.mp3;',
+    'COMMENT: internal sync marker',
   ])('folds the production marker %s', (content) => {
     expect(isMachineComment(comment(content))).toBe(true);
   });

@@ -267,4 +267,23 @@ describe('RuntimePreviewPanel', () => {
     renderPanel();
     expectWithinViewport();
   });
+
+  it('renders persistent 16:9 docked preview with 实时画面 header and active line label', () => {
+    render(
+      <RuntimePreviewPanel
+        preview={createMockPreview()}
+        layout="docked"
+        dockLayout="docked"
+        sceneName="start.txt"
+        activeLineLabel="start.txt · 第 3 行"
+        dirty={false}
+        onLayoutChange={vi.fn()}
+        onSettings={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('实时画面')).toBeInTheDocument();
+    expect(screen.getByText('start.txt · 第 3 行')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '收起预览' })).not.toBeInTheDocument();
+  });
 });

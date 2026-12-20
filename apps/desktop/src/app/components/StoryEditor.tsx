@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
-import { Bot, BookOpen, Boxes, FileText, FolderOpen, GitBranch, Loader2, PanelRightClose, PanelRightOpen, Play, Workflow, X } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AiSettingsDialog } from './AiSettingsDialog';
@@ -14,7 +14,7 @@ import { SnapshotManagerDialog } from './SnapshotManagerDialog';
 import { SceneManagerPanel } from './SceneManagerPanel';
 import type { WebGalNode } from '../lib/webgal-types';
 import {
-  parseScene, serializeScene, saveScene, loadScene, sceneDisplayName,
+  parseScene, serializeScene, saveScene, loadScene,
   openProject, getScenePath, createScene,
   setRuntimeTemplateDir,
   writeFileText, deleteScene, renameScene,
@@ -38,7 +38,6 @@ import {
 } from '../lib/asset-metadata';
 import { computeFullNodeDiff } from '../lib/node-diff';
 import type { SceneEdit } from '../lib/change-set';
-import { DetailPanel } from './DetailPanel';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -57,6 +56,8 @@ import { RuntimePreviewPanel, type PreviewLayout } from './story-editor/RuntimeP
 import { AiAssistantPanel } from './story-editor/AiAssistantPanel';
 import { FullScreenWorldline } from './story-editor/SceneWorldline';
 import { ScriptCommandStream } from './story-editor/ScriptCommandStream';
+import { SceneNavigationPane } from './story-editor/SceneNavigationPane';
+import { WorkspaceRightPane } from './story-editor/WorkspaceRightPane';
 import { NewSceneDialog } from './story-editor/NewSceneDialog';
 import { useSceneDocument } from './story-editor/useSceneDocument';
 import { useSceneGraphIndex } from './story-editor/useSceneGraphIndex';
@@ -76,12 +77,12 @@ export function StoryEditor() {
   const requestedScene = searchParams.get('scene');
   const requestedSceneName = requestedScene || 'start.txt';
   const viewMode = searchParams.get('view');
-  const [previewLayout, setPreviewLayout] = useState<PreviewLayout>('hidden');
-  const [preferredDockLayout, setPreferredDockLayout] = useState<'split' | 'float'>('split');
-  const [previewStarted, setPreviewStarted] = useState(false);
+  const [previewLayout, setPreviewLayout] = useState<PreviewLayout>('docked');
+  const [preferredDockLayout, setPreferredDockLayout] = useState<'docked' | 'split' | 'float'>('docked');
+  const [previewStarted, setPreviewStarted] = useState(true);
   const changePreviewLayout = useCallback((layout: PreviewLayout) => {
     setPreviewLayout(layout);
-    if (layout === 'split' || layout === 'float') {
+    if (layout === 'docked' || layout === 'split' || layout === 'float') {
       setPreferredDockLayout(layout);
     }
     if (layout !== 'hidden') setPreviewStarted(true);
@@ -169,19 +170,25 @@ export function StoryEditor() {
   const toggleWorkflowBoard = () => {
     const next = new URLSearchParams(searchParams);
     if (viewMode === 'workflow') next.delete('view');
-    else { next.set('view', 'workflow'); changePreviewLayout('hidden'); }
+    else {
+      next.set('view', 'workflow');
+      if (previewLayout === 'large') setPreviewLayout(preferredDockLayout);
+    }
     setSearchParams(next, { replace: true });
   };
   const openWorkflowBoard = useCallback(() => {
     const next = new URLSearchParams(searchParams);
     next.set('view', 'workflow');
-    changePreviewLayout('hidden');
+    if (previewLayout === 'large') setPreviewLayout(preferredDockLayout);
     setSearchParams(next, { replace: true });
-  }, [changePreviewLayout, searchParams, setSearchParams]);
+  }, [preferredDockLayout, previewLayout, searchParams, setSearchParams]);
   const toggleSceneGraph = () => {
     const next = new URLSearchParams(searchParams);
     if (viewMode === 'worldline') next.delete('view');
-    else { next.set('view', 'worldline'); changePreviewLayout('hidden'); }
+    else {
+      next.set('view', 'worldline');
+      if (previewLayout === 'large') setPreviewLayout(preferredDockLayout);
+    }
     setSearchParams(next, { replace: true });
   };
 
@@ -211,7 +218,7 @@ export function StoryEditor() {
     markDirty,
     pushHistory,
     undo, redo,
-    commitEditedNodes, applySnippet,
+    commitEditedNodes, applySnippet, applyNodeSource,
     insertNode, createUnlockNode, updateSelectedNode,
     deleteSelectedNode, deleteNode, copyNode, cutNode, reorderNodes, pasteNode,
   } = useSceneDocument();
@@ -230,13 +237,10 @@ export function StoryEditor() {
   const [commandSearchQuery, setCommandSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [sceneDocumentReady, setSceneDocumentReady] = useState(true);
-  // The node details and the workflow inspector share the right sidebar with the agent.
+  // The workflow inspector shares the right sidebar with the agent on narrow windows.
   const [flowInspectorOpen, setFlowInspectorOpen] = useState(false);
-  const nodePanelOpen = Boolean(selectedNode) && !showScript && viewMode !== 'workflow' && viewMode !== 'worldline';
-  const claimSidebar = useCallback(() => setSelectedNode(null), [setSelectedNode]);
   const agentDock = useAgentDock({
-    sidePanelOpen: flowInspectorOpen || nodePanelOpen,
-    onClaimSidebar: claimSidebar,
+    sidePanelOpen: flowInspectorOpen,
   });
   const runtimePreview = useRuntimePreview(projectPath, scriptSource, previewStarted);
 
@@ -630,6 +634,33 @@ export function StoryEditor() {
     setPreviewStarted(true);
     runtimePreview.jump(currentSceneName, index + 1, { scriptChanging });
   }, [dirtyRef, handleSave, preferredDockLayout, recordPosition, runtimePreview, currentSceneName]);
+
+  // Selecting any dialogue or staging row in the center stream updates the
+  // right-pane 16:9 live game preview to match that line's runtime state.
+  const handleSelectScriptNode = useCallback(
+    (node: WebGalNode) => {
+      setSelectedNode(node);
+      if (!projectPath || workflowOwnsProjectRef.current) return;
+      const nodeIndex = nodesRef.current.findIndex((candidate) => candidate.id === node.id);
+      if (nodeIndex < 0) return;
+      setPreviewStarted(true);
+      void (async () => {
+        const needsSave = dirtyRef.current && autoSaveEnabled;
+        if (needsSave && !(await handleSave())) return;
+        runtimePreview.jump(currentSceneName, nodeIndex + 1, { scriptChanging: needsSave });
+      })();
+    },
+    [
+      autoSaveEnabled,
+      currentSceneName,
+      dirtyRef,
+      handleSave,
+      nodesRef,
+      projectPath,
+      runtimePreview,
+      setSelectedNode,
+    ],
+  );
 
   // Guard navigation that would discard unsaved changes (back to home, window close)
   const guardedNavigate = useCallback((action: () => void) => {
@@ -1402,7 +1433,7 @@ export function StoryEditor() {
       if (trimmed === '/help') {
         aiAgent.recordWorkflowTurn(
           trimmed,
-          `**Ollaic AI 导演助手指令指南**：\n\n- \`/workflow <故事企划>\`：启动 Stage 1 立项企划与角色视觉定锚\n- \`/scene <场景ID>\`：生产指定场景（例如 \`/scene ${flow.plan?.scenePlans?.[0]?.id || 'opening'}\`）\n- \`/plan\`：查看当前故事企划与分场概览\n- \`/help\`：显示本指令说明\n\n日常直接输入文字即可编辑当前场景台词、增删角色或调整剧情。`,
+          `**Ollaic AI 剧本助手指令指南**：\n\n- \`/workflow <故事企划>\`：启动 Stage 1 立项企划与角色视觉定锚\n- \`/scene <场景ID>\`：生产指定场景（例如 \`/scene ${flow.plan?.scenePlans?.[0]?.id || 'opening'}\`）\n- \`/plan\`：查看当前故事企划与分场概览\n- \`/help\`：显示本指令说明\n\n日常直接输入文字即可编辑当前场景台词、增删角色或调整剧情。`,
         );
       } else {
         const synopsis = flow.plan?.synopsis || '尚未立项';
@@ -1470,8 +1501,8 @@ export function StoryEditor() {
           saveStatus={saveStatus}
           isDirty={dirty}
           onSave={workflowOwnsProject ? undefined : () => { void handleSave(); }}
-          onRun={() => changePreviewLayout(previewLayout === 'hidden' ? preferredDockLayout : 'hidden')}
-          previewActive={previewLayout !== 'hidden'}
+          onRun={() => changePreviewLayout(previewLayout === 'large' ? preferredDockLayout : 'large')}
+          previewActive={previewLayout === 'large'}
           onOpenProject={() => { void handleOpenProject(); }}
           onScriptViewChange={(mode) => {
             if (viewMode) {
@@ -1507,38 +1538,122 @@ export function StoryEditor() {
               {workflowOwnsProject && <div role="status" className="shrink-0 border-b border-primary/15 bg-primary/5 px-4 py-2 text-xs text-muted-foreground">{workflowSyncRequired ? '请先处理上方提示，再继续编辑。' : workflowRefreshing ? '正在同步生产结果…' : '工作流运行期间剧本只读，停止后可编辑。'}</div>}
               <div className={`editor-stage editor-stage-${previewLayout}`}>
                 <div className={`relative min-h-0 min-w-0 flex-1 flex-col ${previewLayout === 'large' ? 'hidden' : 'flex'}`}>
-                  <div className={`min-h-0 flex-1 flex-col ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`} ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}>
-                    {showScript ? (
-                      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background/50">
-                        <div className="flex items-center justify-between gap-2 border-b border-border p-3 text-xs">
-                          <span className="truncate text-muted-foreground font-mono">WebGAL 脚本源码 · {currentSceneName}</span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setScriptMode('compact')}
-                              className="rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors"
-                            >
-                              返回指令视图
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleApplyScript}
-                              className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-primary-foreground font-semibold"
-                            >
-                              应用更改
-                            </button>
+                  <div
+                    className={`min-h-0 flex-1 ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`}
+                    ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}
+                  >
+                    {/* Left pane: chapter / scene tree + current scene routes */}
+                    <SceneNavigationPane
+                      scenes={projectInfo?.scenes ?? [currentSceneName]}
+                      currentSceneName={currentSceneName}
+                      sceneHeaders={sceneHeaders}
+                      sceneLinkMap={sceneLinkMap}
+                      disabled={workflowOwnsProject}
+                      onSelectScene={stableSwitchScene}
+                      onNewScene={() => { void handleNewScene(); }}
+                      onOpenSceneManager={() => setSceneManagerOpen(true)}
+                    />
+
+                    {/* Center pane: denoised dual-column continuous script stream */}
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                      {showScript ? (
+                        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-container-lowest">
+                          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2 text-xs">
+                            <span className="truncate text-muted-foreground font-mono">WebGAL 源码 · {currentSceneName}</span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setScriptMode('compact')}
+                                className="rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors"
+                              >
+                                返回剧本流
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleApplyScript}
+                                className="shrink-0 rounded-md bg-primary px-3 py-1 text-primary-foreground font-semibold"
+                              >
+                                应用更改
+                              </button>
+                            </div>
                           </div>
+                          <textarea value={scriptSource} onChange={(event) => { setScriptSource(event.target.value); markDirty(); }} className="min-h-0 w-full flex-1 resize-none bg-transparent p-4 text-sm leading-relaxed focus-ring-inset font-mono-family" spellCheck={false} aria-label="WebGAL 脚本编辑器" />
                         </div>
-                        <textarea value={scriptSource} onChange={(event) => { setScriptSource(event.target.value); markDirty(); }} className="min-h-0 w-full flex-1 resize-none bg-transparent p-4 text-sm leading-relaxed focus-ring-inset font-mono-family" spellCheck={false} aria-label="WebGAL 脚本编辑器" />
-                      </div>
-                    ) : (
-                      <ScriptCommandStream displayMode={scriptMode === 'compact' ? 'compact' : 'stream'} nodes={nodes} selectedNode={selectedNode} currentSceneName={currentSceneName} sceneHeaders={sceneHeaders}
-                        onSelectNode={setSelectedNode} onInsertNode={insertNode} onDeleteNode={deleteNode} onCopyNode={copyNode} onCutNode={cutNode} onPasteNode={pasteNode} onReorderNodes={reorderNodes} onJumpToIndex={jumpToNode} onCreateUnlockNode={createUnlockNode}
-                        clipboardNode={clipboardNode} characterColors={characterColors} characters={charactersForAi} searchQuery={commandSearchQuery} previewEntries={aiPreviewEntries} projectPath={projectPath ?? undefined} revealRequest={revealRequest} />
-                    )}
-                    {selectedNode && !showScript && <div className="absolute inset-y-0 right-0 z-30 w-full max-w-80 border-l border-border bg-surface-container-lowest shadow-[-8px_0_24px_var(--shadow-soft)]">
-                      <DetailPanel node={selectedNode} onUpdateNode={updateSelectedNode} onDeleteNode={deleteSelectedNode} onClose={() => setSelectedNode(null)} characterNames={charactersForAi.map((character) => character.name)} projectPath={projectPath ?? undefined} characters={charactersForAi} projectId={projectId} scenes={projectInfo?.scenes ?? []} sceneHeaders={sceneHeaders} />
-                    </div>}
+                      ) : (
+                        <ScriptCommandStream
+                          displayMode={scriptMode === 'compact' ? 'compact' : 'stream'}
+                          nodes={nodes}
+                          selectedNode={selectedNode}
+                          currentSceneName={currentSceneName}
+                          sceneHeaders={sceneHeaders}
+                          onSelectNode={handleSelectScriptNode}
+                          onInsertNode={insertNode}
+                          onDeleteNode={deleteNode}
+                          onCopyNode={copyNode}
+                          onCutNode={cutNode}
+                          onPasteNode={pasteNode}
+                          onReorderNodes={reorderNodes}
+                          onJumpToIndex={jumpToNode}
+                          onCreateUnlockNode={createUnlockNode}
+                          onApplyNodeSource={applyNodeSource}
+                          clipboardNode={clipboardNode}
+                          characterColors={characterColors}
+                          characters={charactersForAi}
+                          searchQuery={commandSearchQuery}
+                          previewEntries={aiPreviewEntries}
+                          projectPath={projectPath ?? undefined}
+                          revealRequest={revealRequest}
+                        />
+                      )}
+                    </div>
+
+                    {/* Right pane: persistent 16:9 live preview + single-layer context panel */}
+                    <WorkspaceRightPane
+                      previewSlot={
+                        previewStarted && previewLayout === 'docked' ? (
+                          <RuntimePreviewPanel
+                            preview={runtimePreview}
+                            layout="docked"
+                            dockLayout={preferredDockLayout}
+                            height={bottomDockHeight}
+                            sceneName={currentSceneName}
+                            activeLineLabel={
+                              selectedNodeIndex >= 0
+                                ? `${currentSceneName} · 第 ${selectedNodeIndex + 1} 行`
+                                : undefined
+                            }
+                            dirty={dirty}
+                            onLayoutChange={changePreviewLayout}
+                            onSettings={() => setAppSettingsOpen(true)}
+                          />
+                        ) : (
+                          <div className="flex aspect-video w-full items-center justify-center bg-surface-container-low/60 px-4 text-center text-xs text-muted-foreground">
+                            {previewLayout === 'float' ? (
+                              <button
+                                type="button"
+                                onClick={() => changePreviewLayout('docked')}
+                                className="rounded-lg border border-border bg-surface-container-lowest px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-container"
+                              >
+                                停靠实时画面回右栏
+                              </button>
+                            ) : (
+                              <span>实时画面准备中</span>
+                            )}
+                          </div>
+                        )
+                      }
+                      selectedNode={selectedNode}
+                      onUpdateNode={updateSelectedNode}
+                      onDeleteNode={deleteSelectedNode}
+                      characterNames={charactersForAi.map((character) => character.name)}
+                      projectPath={projectPath ?? undefined}
+                      characters={charactersForAi}
+                      projectId={projectId}
+                      scenes={projectInfo?.scenes ?? []}
+                      sceneHeaders={sceneHeaders}
+                      onOpenMemory={() => guardedNavigate(() => navigate(`/editor/${projectId}/memory`))}
+                      onOpenAgent={agentDock.toggleAgent}
+                    />
                   </div>
                   {viewMode === 'worldline' && <div className="min-h-0 flex-1" ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}>
                     <FullScreenWorldline scenes={projectInfo?.scenes ?? [currentSceneName]} currentSceneName={currentSceneName} sceneHeaders={sceneHeaders} sceneLinkMap={sceneLinkMap} nodes={nodes} selectedNode={selectedNode} onSelectNode={setSelectedNode} onOpenScene={stableSwitchScene} onClose={toggleSceneGraph}
@@ -1591,13 +1706,18 @@ export function StoryEditor() {
                     <div className="editor-dock-resizer-line" />
                   </div>
                 )}
-                {previewStarted && (
+                {previewStarted && previewLayout !== 'docked' && (
                   <RuntimePreviewPanel
                     preview={runtimePreview}
                     layout={previewLayout}
                     dockLayout={preferredDockLayout}
                     height={bottomDockHeight}
                     sceneName={currentSceneName}
+                    activeLineLabel={
+                      selectedNodeIndex >= 0
+                        ? `${currentSceneName} · 第 ${selectedNodeIndex + 1} 行`
+                        : undefined
+                    }
                     dirty={dirty}
                     onLayoutChange={changePreviewLayout}
                     onSettings={() => setAppSettingsOpen(true)}
