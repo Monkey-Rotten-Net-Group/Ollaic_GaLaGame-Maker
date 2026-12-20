@@ -302,6 +302,23 @@ describe('ScriptCommandStream compact view', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/多行/);
     expect(onApplyNodeSource).not.toHaveBeenCalled();
   });
+
+  it('keeps the inline source editor open when onApplyNodeSource returns false (stale edit)', async () => {
+    const user = userEvent.setup();
+    const onSerializeNode = vi.fn(async () => '林夏:故事开始。;');
+    const onApplyNodeSource = vi.fn(async () => false);
+
+    renderStream({ onSerializeNode, onApplyNodeSource });
+    const row = screen.getByRole('button', { name: /故事开始/ }).closest('[data-cmd-card]')!;
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'WebGAL 源码' }));
+
+    const editor = await screen.findByLabelText('单行 WebGAL 源码');
+    await waitFor(() => expect(editor).toHaveValue('林夏:故事开始。;'));
+    await user.click(screen.getByRole('button', { name: '应用' }));
+
+    await waitFor(() => expect(onApplyNodeSource).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText('单行 WebGAL 源码')).toBeInTheDocument();
+  });
 });
 describe('ScriptCommandStream production comments', () => {
   const productionNodes: WebGalNode[] = [

@@ -185,6 +185,7 @@ export function useSceneDocument(documentKey = '') {
       return nextSelected;
     });
     if (!nextSelected) return;
+    documentVersionRef.current += 1;
     nodesRef.current = updated;
     setNodesState(updated);
     setSelectedNode(nextSelected);

@@ -218,8 +218,10 @@ function InlineNodeSourceEditor({
     setSaving(true);
     setError(null);
     try {
-      await onApplyNodeSource(node.id, draft);
-      onClose();
+      const applied = await onApplyNodeSource(node.id, draft);
+      if (applied !== false) {
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

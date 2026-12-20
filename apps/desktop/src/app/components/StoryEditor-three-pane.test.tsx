@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,14 @@ import {
   saveScene,
   serializeScene,
 } from '../lib/webgal-ipc';
+
+vi.mock('./FlowBoard', () => ({
+  FlowBoardView: () => <div data-testid="flow-board-view">工作流看板</div>,
+}));
+
+vi.mock('./story-editor/SceneWorldline', () => ({
+  FullScreenWorldline: () => <div data-testid="worldline-view">场景图视图</div>,
+}));
 
 const mockPreview = {
   url: 'http://127.0.0.1:9000/?ollaicPreview=1',
@@ -145,9 +153,23 @@ describe('StoryEditor three-pane regressions', () => {
     vi.mocked(openProject).mockResolvedValue({
       path: '/mock/project',
       config: { Game_name: '测试工程' },
-      scenes: ['start.txt'],
+      scenes: ['start.txt', 'scene_b.txt'],
     });
-    vi.mocked(loadScene).mockResolvedValue(initialNodes);
+    vi.mocked(loadScene).mockImplementation(async (path: string) =>
+      path.endsWith('scene_b.txt')
+        ? [
+            {
+              id: '1',
+              type: 'dialogue',
+              character: '陆川',
+              content: 'B 场次原句。',
+              flags: [],
+              position: { x: 0, y: 0 },
+              connections: [],
+            },
+          ]
+        : initialNodes,
+    );
     vi.mocked(serializeScene).mockImplementation(async (nodes) =>
       nodes
         .map((n) =>
@@ -256,5 +278,113 @@ describe('StoryEditor three-pane regressions', () => {
 
     await user.click(screen.getByRole('button', { name: '停靠实时画面回右栏' }));
     expect(screen.getByTitle('WebGAL 实时预览')).toBe(frame);
+  });
+
+  it('keeps fullscreen and floating preview visible in worldline and workflow views without remounting iframe', async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    const frame = await screen.findByTitle('WebGAL 实时预览');
+    const previewRegion = () => screen.getByLabelText('实时预览区域');
+    const hasHiddenAncestor = (el: HTMLElement) => Boolean(el.closest('.hidden'));
+
+    // Switch to worldline view and trigger fullscreen preview from top bar.
+    await user.click(screen.getByRole('button', { name: '场景图' }));
+    expect(screen.getByTestId('worldline-view')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '实时画面' }));
+    expect(screen.getByTitle('WebGAL 实时预览')).toBe(frame);
+    expect(hasHiddenAncestor(previewRegion())).toBe(false);
+
+    // Switch to workflow view and trigger fullscreen preview from top bar.
+    await user.click(screen.getByRole('button', { name: '工作流' }));
+    expect(screen.getByTestId('flow-board-view')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '实时画面' }));
+    expect(screen.getByTitle('WebGAL 实时预览')).toBe(frame);
+    expect(hasHiddenAncestor(previewRegion())).toBe(false);
+
+    // Return to editor, detach to floating, then switch to worldline: float must remain visible.
+    await user.click(screen.getByRole('button', { name: '返回工作区预览' }));
+    await user.click(screen.getByRole('button', { name: '剧情' }));
+    await user.click(screen.getByRole('button', { name: '脱离为悬浮画中画' }));
+    await user.click(screen.getByRole('button', { name: '场景图' }));
+    expect(screen.getByTitle('WebGAL 实时预览')).toBe(frame);
+    expect(hasHiddenAncestor(previewRegion())).toBe(false);
+  });
+
+  it('invalidates in-flight draft preview serialization when switching scenes', async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await screen.findByRole('button', { name: '原始台词。' });
+
+    // Disable auto-save and dirty scene A.
+    await user.click(screen.getByRole('button', { name: '文件与编辑操作' }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: '自动保存' }));
+    await user.click(screen.getByRole('button', { name: '原始台词。' }));
+    const contentArea = await screen.findByLabelText('对话内容');
+    await user.clear(contentArea);
+    await user.type(contentArea, 'A 场次草稿。');
+    mockPreview.previewDraft.mockClear();
+
+    // Hold the next serializeScene call from clicking the draft line.
+    let resolveStaleSerialize!: (text: string) => void;
+    const defaultSerialize = vi.mocked(serializeScene).getMockImplementation()!;
+    vi.mocked(serializeScene).mockImplementationOnce(
+      () => new Promise<string>((resolve) => { resolveStaleSerialize = resolve; }),
+    );
+    vi.mocked(serializeScene).mockImplementation(defaultSerialize);
+
+    await user.click(screen.getByRole('button', { name: 'A 场次草稿。' }));
+
+    // Switch to scene_b.txt before scene A's draft serialization finishes.
+    await user.click(screen.getByRole('button', { name: 'scene_b.txt' }));
+    await screen.findByRole('button', { name: 'B 场次原句。' });
+
+    await act(async () => {
+      resolveStaleSerialize('林夏:A 场次草稿。;');
+    });
+
+    expect(mockPreview.previewDraft).not.toHaveBeenCalled();
+  });
+
+  it('discards stale handleApplyScript parse result if source changes or scene switches mid-parse', async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await screen.findByRole('button', { name: '原始台词。' });
+
+    await user.click(screen.getByRole('button', { name: '文件与编辑操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '脚本源码' }));
+
+    const textarea = await screen.findByLabelText('WebGAL 脚本编辑器');
+    await user.clear(textarea);
+    await user.type(textarea, '林夏:第一版修改。;');
+
+    let resolveFirstParse!: (nodes: WebGalNode[]) => void;
+    vi.mocked(parseScene).mockImplementationOnce(
+      () => new Promise<WebGalNode[]>((resolve) => { resolveFirstParse = resolve; }),
+    );
+
+    await user.click(screen.getByRole('button', { name: '返回剧本流' }));
+
+    // User keeps typing while parseScene is still in flight.
+    await user.type(textarea, '补充内容');
+
+    await act(async () => {
+      resolveFirstParse([
+        {
+          id: '1',
+          type: 'dialogue',
+          character: '林夏',
+          content: '第一版修改。',
+          flags: [],
+          position: { x: 0, y: 0 },
+          connections: [],
+        },
+      ]);
+    });
+
+    // Must remain in script source view with the newer user text intact.
+    expect(screen.getByLabelText('WebGAL 脚本编辑器')).toHaveValue('林夏:第一版修改。;补充内容');
   });
 });

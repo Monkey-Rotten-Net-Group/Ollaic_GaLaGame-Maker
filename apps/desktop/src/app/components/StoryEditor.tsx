@@ -210,6 +210,9 @@ export function StoryEditor() {
 
   // Editor state
   const documentKey = `${projectPath ?? ''}:${currentSceneName}`;
+  const documentKeyRef = useRef(documentKey);
+  documentKeyRef.current = documentKey;
+  const applyScriptTokenRef = useRef(0);
   const {
     nodes, setNodes, nodesRef,
     selectedNode, setSelectedNode,
@@ -257,24 +260,31 @@ export function StoryEditor() {
   const [draftPreviewSource, setDraftPreviewSource] = useState<string | null>(null);
   const draftPreviewTokenRef = useRef(0);
   useEffect(() => {
+    const token = ++draftPreviewTokenRef.current;
     if (!dirty || selectedNodeIndex < 0 || showScript) {
       setDraftPreviewSource(null);
       return;
     }
-    const token = ++draftPreviewTokenRef.current;
+    const startDocumentKey = documentKeyRef.current;
     const previewNodes = buildDraftPreviewNodes(nodes, selectedNodeIndex);
     void serializeScene(previewNodes)
       .then((text) => {
-        if (draftPreviewTokenRef.current === token) {
+        if (
+          draftPreviewTokenRef.current === token
+          && documentKeyRef.current === startDocumentKey
+        ) {
           setDraftPreviewSource(text);
         }
       })
       .catch(() => {
-        if (draftPreviewTokenRef.current === token) {
+        if (
+          draftPreviewTokenRef.current === token
+          && documentKeyRef.current === startDocumentKey
+        ) {
           setDraftPreviewSource(null);
         }
       });
-  }, [dirty, nodes, selectedNodeIndex, showScript]);
+  }, [dirty, documentKey, nodes, selectedNodeIndex, showScript]);
 
   const effectivePreviewSource = dirty && draftPreviewSource !== null ? draftPreviewSource : scriptSource;
   const runtimePreview = useRuntimePreview(projectPath, effectivePreviewSource, previewStarted);
@@ -659,10 +669,16 @@ export function StoryEditor() {
 
   const syncPreviewToDraftLine = useCallback(async (nodeIndex: number) => {
     const token = ++draftPreviewTokenRef.current;
+    const startDocumentKey = documentKeyRef.current;
     const previewNodes = buildDraftPreviewNodes(nodesRef.current, nodeIndex);
     try {
       const serialized = await serializeScene(previewNodes);
-      if (draftPreviewTokenRef.current !== token) return;
+      if (
+        draftPreviewTokenRef.current !== token
+        || documentKeyRef.current !== startDocumentKey
+      ) {
+        return;
+      }
       setDraftPreviewSource(serialized);
       runtimePreview.previewDraft(serialized);
     } catch {
@@ -943,6 +959,9 @@ export function StoryEditor() {
     // let B's (slower) load overwrite A's. Only the latest token may commit.
     const myToken = sceneLoadTokenRef.current + 1;
     sceneLoadTokenRef.current = myToken;
+    draftPreviewTokenRef.current += 1;
+    applyScriptTokenRef.current += 1;
+    setDraftPreviewSource(null);
     scriptSourceEditedRef.current = false;
     setCurrentSceneName(sceneName);
     setSceneDocumentReady(false);
@@ -1192,8 +1211,19 @@ export function StoryEditor() {
   // Apply full-scene WebGAL source edits before returning to the script stream
   // so subsequent saves can never overwrite unapplied source edits.
   const handleApplyScript = useCallback(async (targetMode: 'compact' | 'stream' = 'compact'): Promise<boolean> => {
+    const startDocumentKey = documentKeyRef.current;
+    const startSource = scriptSource;
+    const token = ++applyScriptTokenRef.current;
     try {
-      const parsed = await parseScene(scriptSource);
+      const parsed = await parseScene(startSource);
+      if (
+        applyScriptTokenRef.current !== token
+        || documentKeyRef.current !== startDocumentKey
+        || !sourceStateRef.current.showScript
+        || sourceStateRef.current.scriptSource !== startSource
+      ) {
+        return false;
+      }
       nodesRef.current = parsed;
       setNodes(parsed);
       setSelectedNode(null);
@@ -1202,7 +1232,12 @@ export function StoryEditor() {
       markDirty();
       return true;
     } catch (error) {
-      toast.error('无法应用源码更改', { description: describeError(error) });
+      if (
+        applyScriptTokenRef.current === token
+        && documentKeyRef.current === startDocumentKey
+      ) {
+        toast.error('无法应用源码更改', { description: describeError(error) });
+      }
       return false;
     }
   }, [scriptSource, markDirty, nodesRef, setNodes, setSelectedNode]);
@@ -1558,6 +1593,10 @@ export function StoryEditor() {
     );
   }
 
+  const isOverlayView = viewMode === 'worldline' || viewMode === 'workflow';
+  const previewOverlayActive =
+    previewStarted && (previewLayout === 'large' || previewLayout === 'float');
+
   return (
     <DndProvider backend={HTML5Backend}>
       <div className="h-full story-shell">
@@ -1639,86 +1678,97 @@ export function StoryEditor() {
               <div className={`editor-stage editor-stage-${previewLayout}`}>
                 <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                   <div
-                    className={`min-h-0 flex-1 ${viewMode === 'worldline' || viewMode === 'workflow' ? 'hidden' : 'flex'}`}
-                    ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}
+                    className={
+                      isOverlayView
+                        ? previewOverlayActive
+                          ? 'h-0 w-0 overflow-visible'
+                          : 'hidden'
+                        : 'flex min-h-0 flex-1'
+                    }
                   >
-                    {/* Left pane: chapter / scene tree + current scene routes */}
-                    <SceneNavigationPane
-                      scenes={projectInfo?.scenes ?? [currentSceneName]}
-                      currentSceneName={currentSceneName}
-                      sceneHeaders={sceneHeaders}
-                      sceneLinkMap={sceneLinkMap}
-                      disabled={workflowOwnsProject}
-                      onSelectScene={stableSwitchScene}
-                      onNewScene={() => { void handleNewScene(); }}
-                      onOpenSceneManager={() => setSceneManagerOpen(true)}
-                    />
+                    <div
+                      className={isOverlayView ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}
+                      ref={(element) => { element?.toggleAttribute('inert', workflowOwnsProject); }}
+                    >
+                      {/* Left pane: chapter / scene tree + current scene routes */}
+                      <SceneNavigationPane
+                        scenes={projectInfo?.scenes ?? [currentSceneName]}
+                        currentSceneName={currentSceneName}
+                        sceneHeaders={sceneHeaders}
+                        sceneLinkMap={sceneLinkMap}
+                        disabled={workflowOwnsProject}
+                        onSelectScene={stableSwitchScene}
+                        onNewScene={() => { void handleNewScene(); }}
+                        onOpenSceneManager={() => setSceneManagerOpen(true)}
+                      />
 
-                    {/* Center pane: denoised dual-column continuous script stream */}
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                      {showScript ? (
-                        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-container-lowest">
-                          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2 text-xs">
-                            <span className="truncate text-muted-foreground font-mono">WebGAL 源码 · {currentSceneName}</span>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => { void handleReturnFromScriptSource('compact'); }}
-                                className="rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors"
-                              >
-                                返回剧本流
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => { void handleApplyScript('compact'); }}
-                                className="shrink-0 rounded-md bg-primary px-3 py-1 text-primary-foreground font-semibold"
-                              >
-                                应用更改
-                              </button>
+                      {/* Center pane: denoised dual-column continuous script stream */}
+                      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                        {showScript ? (
+                          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-container-lowest">
+                            <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2 text-xs">
+                              <span className="truncate text-muted-foreground font-mono">WebGAL 源码 · {currentSceneName}</span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => { void handleReturnFromScriptSource('compact'); }}
+                                  className="rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors"
+                                >
+                                  返回剧本流
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { void handleApplyScript('compact'); }}
+                                  className="shrink-0 rounded-md bg-primary px-3 py-1 text-primary-foreground font-semibold"
+                                >
+                                  应用更改
+                                </button>
+                              </div>
                             </div>
+                            <textarea
+                              value={scriptSource}
+                              onChange={(event) => {
+                                scriptSourceEditedRef.current = true;
+                                setScriptSource(event.target.value);
+                                markDirty();
+                              }}
+                              className="min-h-0 w-full flex-1 resize-none bg-transparent p-4 text-sm leading-relaxed focus-ring-inset font-mono-family"
+                              spellCheck={false}
+                              aria-label="WebGAL 脚本编辑器"
+                            />
                           </div>
-                          <textarea
-                            value={scriptSource}
-                            onChange={(event) => {
-                              scriptSourceEditedRef.current = true;
-                              setScriptSource(event.target.value);
-                              markDirty();
-                            }}
-                            className="min-h-0 w-full flex-1 resize-none bg-transparent p-4 text-sm leading-relaxed focus-ring-inset font-mono-family"
-                            spellCheck={false}
-                            aria-label="WebGAL 脚本编辑器"
+                        ) : (
+                          <ScriptCommandStream
+                            displayMode={scriptMode === 'compact' ? 'compact' : 'stream'}
+                            nodes={nodes}
+                            selectedNode={selectedNode}
+                            currentSceneName={currentSceneName}
+                            sceneHeaders={sceneHeaders}
+                            onSelectNode={handleSelectScriptNode}
+                            onInsertNode={insertNode}
+                            onDeleteNode={deleteNode}
+                            onCopyNode={copyNode}
+                            onCutNode={cutNode}
+                            onPasteNode={pasteNode}
+                            onReorderNodes={reorderNodes}
+                            onJumpToIndex={jumpToNode}
+                            onCreateUnlockNode={createUnlockNode}
+                            onApplyNodeSource={applyNodeSource}
+                            clipboardNode={clipboardNode}
+                            characterColors={characterColors}
+                            characters={charactersForAi}
+                            searchQuery={commandSearchQuery}
+                            previewEntries={aiPreviewEntries}
+                            projectPath={projectPath ?? undefined}
+                            revealRequest={revealRequest}
                           />
-                        </div>
-                      ) : (
-                        <ScriptCommandStream
-                          displayMode={scriptMode === 'compact' ? 'compact' : 'stream'}
-                          nodes={nodes}
-                          selectedNode={selectedNode}
-                          currentSceneName={currentSceneName}
-                          sceneHeaders={sceneHeaders}
-                          onSelectNode={handleSelectScriptNode}
-                          onInsertNode={insertNode}
-                          onDeleteNode={deleteNode}
-                          onCopyNode={copyNode}
-                          onCutNode={cutNode}
-                          onPasteNode={pasteNode}
-                          onReorderNodes={reorderNodes}
-                          onJumpToIndex={jumpToNode}
-                          onCreateUnlockNode={createUnlockNode}
-                          onApplyNodeSource={applyNodeSource}
-                          clipboardNode={clipboardNode}
-                          characterColors={characterColors}
-                          characters={charactersForAi}
-                          searchQuery={commandSearchQuery}
-                          previewEntries={aiPreviewEntries}
-                          projectPath={projectPath ?? undefined}
-                          revealRequest={revealRequest}
-                        />
-                      )}
+                        )}
+                      </div>
                     </div>
 
-                    {/* Right pane: single persistent RuntimePreviewPanel across all layouts + single-layer context panel */}
+                    {/* Right pane: single persistent RuntimePreviewPanel across all layouts and views */}
                     <WorkspaceRightPane
+                      previewOnly={isOverlayView}
                       previewSlot={
                         <>
                           {previewStarted && (
@@ -1738,7 +1788,7 @@ export function StoryEditor() {
                               onSettings={() => setAppSettingsOpen(true)}
                             />
                           )}
-                          {previewLayout === 'float' && (
+                          {previewLayout === 'float' && !isOverlayView && (
                             <div className="flex aspect-video w-full items-center justify-center bg-surface-container-low/60 px-4 text-center text-xs text-muted-foreground">
                               <button
                                 type="button"

@@ -18,6 +18,8 @@ const CONTEXT_TABS: ReadonlyArray<{ id: ContextPanelTab; label: string }> = [
 
 export interface WorkspaceRightPaneProps {
   previewSlot: ReactNode;
+  /** When true (e.g. worldline/workflow view with active fullscreen/float preview), keep only the preview slot mounted without occupying sidebar width. */
+  previewOnly?: boolean;
   selectedNode: WebGalNode | null;
   onUpdateNode: (updates: Partial<WebGalNode>) => void;
   onDeleteNode: () => void;
@@ -33,6 +35,7 @@ export interface WorkspaceRightPaneProps {
 
 export function WorkspaceRightPane({
   previewSlot,
+  previewOnly = false,
   selectedNode,
   onUpdateNode,
   onDeleteNode,
@@ -50,13 +53,19 @@ export function WorkspaceRightPane({
   return (
     <aside
       aria-label="实时画面与演出面板"
-      className="flex h-full w-[360px] xl:w-[400px] shrink-0 flex-col border-l border-border bg-surface-container-lowest"
+      className={
+        previewOnly
+          ? 'h-0 w-0 shrink-0 overflow-visible border-0'
+          : 'flex h-full w-[360px] xl:w-[400px] shrink-0 flex-col border-l border-border bg-surface-container-lowest'
+      }
     >
       {/* Upper half: persistent 16:9 live game preview */}
-      <div className="shrink-0 border-b border-border">{previewSlot}</div>
+      <div className={previewOnly ? 'contents' : 'shrink-0 border-b border-border'}>
+        {previewSlot}
+      </div>
 
       {/* Lower half: single-layer context panel */}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className={previewOnly ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
         <div
           role="tablist"
           aria-label="右栏上下文切页"
