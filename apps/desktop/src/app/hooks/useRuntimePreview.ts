@@ -36,6 +36,10 @@ export function useRuntimePreview(
     source: string;
     scriptChanging: boolean;
   } | null>(null);
+  const pendingDraftRef = useRef<{
+    project: string | null;
+    script: string;
+  } | null>(null);
   const syncTimerRef = useRef<number>();
   const frameLoadedRef = useRef(false);
   const engineInitializedRef = useRef(false);
@@ -134,7 +138,9 @@ export function useRuntimePreview(
       }
       const target = pendingJumpRef.current;
       const jumping = target?.project === projectPath;
-      if (!jumping && fromSourceEffect && heldSourceSyncRef.current) {
+      const pendingDraft = pendingDraftRef.current;
+      const sendingPendingDraft = !jumping && pendingDraft?.project === projectPath;
+      if (!jumping && !sendingPendingDraft && fromSourceEffect && heldSourceSyncRef.current) {
         // The engine already plays the saved file this jump targeted. Sending the
         // same script as a temp scene would restart it from the first line.
         heldSourceSyncRef.current = false;
@@ -142,6 +148,11 @@ export function useRuntimePreview(
         return;
       }
       heldSourceSyncRef.current = false;
+      const effectiveDraftScript = sendingPendingDraft
+        ? (currentOptions?.entryVariables
+            ? wrapScriptWithEntryVariables(pendingDraft.script, currentOptions.entryVariables)
+            : pendingDraft.script)
+        : script;
       socket.send(
         JSON.stringify({
           event: "message",
@@ -151,7 +162,7 @@ export function useRuntimePreview(
               ? { scene: target.scene, sentence: target.sentence }
               : {},
             stageSyncMsg: {},
-            message: jumping ? "Sync" : script,
+            message: jumping ? "Sync" : effectiveDraftScript,
           },
         }),
       );
@@ -160,7 +171,8 @@ export function useRuntimePreview(
           target.scriptChanging && script === target.source;
       }
       pendingJumpRef.current = null;
-      lastSentRef.current = script;
+      pendingDraftRef.current = null;
+      lastSentRef.current = jumping ? script : effectiveDraftScript;
     },
     [ready, projectPath],
   );
@@ -175,6 +187,7 @@ export function useRuntimePreview(
       options?: { scriptChanging?: boolean },
     ) => {
       window.clearTimeout(syncTimerRef.current);
+      pendingDraftRef.current = null;
       pendingJumpRef.current = {
         project: projectPath,
         scene,
@@ -187,12 +200,31 @@ export function useRuntimePreview(
     [projectPath, sync],
   );
 
+  /** Immediately preview an in-memory draft slice without touching disk. */
+  const previewDraft = useCallback(
+    (draftScript: string) => {
+      window.clearTimeout(syncTimerRef.current);
+      pendingJumpRef.current = null;
+      pendingDraftRef.current = {
+        project: projectPath,
+        script: draftScript,
+      };
+      sync();
+    },
+    [projectPath, sync],
+  );
+
   const serializedVariables = JSON.stringify(options?.entryVariables ?? {});
   useEffect(() => {
     const script = options?.entryVariables
       ? wrapScriptWithEntryVariables(source, options.entryVariables)
       : source;
-    if (!ready || script === lastSentRef.current) return;
+    if (
+      !ready
+      || (script === lastSentRef.current && !pendingJumpRef.current && !pendingDraftRef.current)
+    ) {
+      return;
+    }
     syncTimerRef.current = window.setTimeout(() => send(true), 450);
     return () => window.clearTimeout(syncTimerRef.current);
   }, [source, serializedVariables, ready, send, options?.entryVariables]);
@@ -203,6 +235,7 @@ export function useRuntimePreview(
     error,
     sync,
     jump,
+    previewDraft,
     onFrameLoad: () => {
       frameLoadedRef.current = true;
     },

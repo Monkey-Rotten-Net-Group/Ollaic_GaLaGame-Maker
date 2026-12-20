@@ -4,19 +4,15 @@ import {
   BookOpen,
   Boxes,
   ChevronDown,
-  Cloud,
   CloudOff,
   FileText,
-  FolderOpen,
   GitBranch,
   Loader2,
+  MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   Play,
-  RotateCcw,
-  RotateCw,
   Search,
-  Settings,
   Sparkles,
   Upload,
   Workflow,
@@ -25,8 +21,12 @@ import {
 import { sceneDisplayName, type SceneHeader } from '../lib/webgal-ipc';
 
 import {
-  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
-  DropdownMenuItem, DropdownMenuCheckboxItem,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuCheckboxItem,
+  DropdownMenuSeparator,
 } from './ui/dropdown-menu';
 
 export type OllaicActiveView = 'editor' | 'worldline' | 'workflow' | 'assets';
@@ -34,7 +34,7 @@ export type OllaicSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 type OllaicSection = 'edit' | 'assets';
 
 const WORKSPACE_VIEWS = [
-  { id: 'editor', label: '剧本编辑', icon: BookOpen },
+  { id: 'editor', label: '剧情', icon: BookOpen },
   { id: 'worldline', label: '场景图', icon: GitBranch },
   { id: 'workflow', label: '工作流', icon: Workflow },
   { id: 'assets', label: '资源库', icon: Boxes },
@@ -153,9 +153,24 @@ export function OllaicTopBar({
     else action();
   };
 
+  const hasOverflowActions = Boolean(
+    onUndo
+    || onRedo
+    || onSave
+    || onOpenProject
+    || onOpenSceneManager
+    || onImport
+    || onExport
+    || onSnapshots
+    || onToggleScript
+    || onAutoSaveChange
+    || onScriptViewChange
+    || onSettings,
+  );
+
   return (
     <header className="ollaic-topbar" aria-label={title ? `${title}工具栏` : '应用工具栏'}>
-      {/* Project context and file actions */}
+      {/* Project context */}
       <div className="ollaic-topbar-start flex items-center gap-2">
         <button
           type="button"
@@ -174,10 +189,10 @@ export function OllaicTopBar({
 
         <div className="hidden sm:block h-3.5 w-px bg-border/80" />
 
-        {/* Project (Parent) + File/Section (Child) Breadcrumb Hierarchy */}
+        {/* Project + current scene breadcrumb */}
         <div className="ollaic-project-context flex items-center gap-1.5 min-w-0">
           <span
-            className="text-xs font-semibold text-foreground/80 truncate max-w-[110px] sm:max-w-[150px]"
+            className="text-xs font-semibold text-foreground/85 truncate max-w-[120px] sm:max-w-[180px]"
             title={`当前工程: ${projectName || projectId || 'WebGAL 工程'}`}
           >
             {projectName || projectId || 'WebGAL 工程'}
@@ -185,77 +200,35 @@ export function OllaicTopBar({
           <span className="text-muted-foreground/50 text-xs select-none">/</span>
 
           {currentFile ? (
-            <div className="flex items-center gap-1">
-              <div className="relative flex items-center">
-                <FileText className="pointer-events-none absolute left-2 size-3 text-muted-foreground opacity-70" />
-                <select
-                  aria-label="当前场景文件"
-                  value={currentFile}
-                  disabled={fileDisabled}
-                  onChange={(e) => onSelectFile?.(e.target.value)}
-                  className="h-7 max-w-32 sm:max-w-40 rounded-lg border border-border/80 bg-surface-container-low pl-6 pr-5 text-xs font-semibold text-foreground hover:bg-surface-container transition-colors cursor-pointer appearance-none truncate"
-                >
-                  {(scenes && scenes.length > 0 ? scenes : [currentFile]).map((scene) => (
-                    <option key={scene} value={scene}>
-                      {sceneHeaders?.[scene]?.chapter || sceneHeaders?.[scene]?.outline
-                        ? `${sceneDisplayName(scene, sceneHeaders[scene])} · ${scene}`
-                        : scene}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-1 size-3 text-muted-foreground opacity-70" />
-              </div>
-
-              {onOpenSceneManager && (
-                <button
-                  type="button"
-                  onClick={onOpenSceneManager}
-                  disabled={fileDisabled}
-                  className="ollaic-icon-button h-7 w-7 text-muted-foreground hover:text-foreground disabled:opacity-40"
-                  aria-label="场景管理"
-                  title="打开场景文件管理器"
-                >
-                  <FolderOpen className="size-3.5" />
-                </button>
-              )}
+            <div className="relative flex items-center">
+              <FileText className="pointer-events-none absolute left-2 size-3 text-muted-foreground opacity-70" />
+              <select
+                aria-label="当前场景文件"
+                value={currentFile}
+                disabled={fileDisabled}
+                onChange={(e) => onSelectFile?.(e.target.value)}
+                className="h-7 max-w-36 sm:max-w-48 rounded-lg border border-border/80 bg-surface-container-low pl-6 pr-5 text-xs font-medium text-foreground hover:bg-surface-container transition-colors cursor-pointer appearance-none truncate"
+              >
+                {(scenes && scenes.length > 0 ? scenes : [currentFile]).map((scene) => (
+                  <option key={scene} value={scene}>
+                    {sceneHeaders?.[scene]?.chapter || sceneHeaders?.[scene]?.outline
+                      ? `${sceneDisplayName(scene, sceneHeaders[scene])} · ${scene}`
+                      : scene}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1 size-3 text-muted-foreground opacity-70" />
             </div>
           ) : (
             <span className="text-xs text-muted-foreground font-semibold">
-              {title || '素材库'}
+              {title || '资源库'}
             </span>
           )}
         </div>
-
-        {/* Undo / Redo */}
-        {(onUndo || onRedo) && (
-          <div className="hidden lg:flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!onUndo || fileDisabled}
-              className="ollaic-icon-button h-7 w-7 text-muted-foreground hover:text-foreground disabled:opacity-30"
-              title={`撤销 (${modKey}Z)`}
-              aria-label="撤销"
-            >
-              <RotateCcw className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!onRedo || fileDisabled}
-              className="ollaic-icon-button h-7 w-7 text-muted-foreground hover:text-foreground disabled:opacity-30"
-              title={`重做 (${redoShortcut})`}
-              aria-label="重做"
-            >
-              <RotateCw className="size-3.5" />
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* Search, save status, and project actions */}
+      {/* Search, save status, and core actions */}
       <div className="ollaic-topbar-end flex items-center gap-2">
-        {/* Global search */}
         {onSearchChange && (
           <div className="relative hidden items-center md:flex">
             <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground opacity-70" />
@@ -271,7 +244,7 @@ export function OllaicTopBar({
           </div>
         )}
 
-        {/* AutoSave & Dirty Status Indicator */}
+        {/* Save status */}
         <div className="flex items-center px-1">
           {saveStatus === 'saving' ? (
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground select-none" role="status">
@@ -316,7 +289,7 @@ export function OllaicTopBar({
           )}
         </div>
 
-        {/* Secondary Action: ▷ 实时预览 */}
+        {/* Core Action: Live Preview / Fullscreen */}
         {onRun && (
           <button
             type="button"
@@ -326,16 +299,16 @@ export function OllaicTopBar({
                 ? 'bg-primary/15 text-primary border-primary/30 font-semibold'
                 : 'border-border/80 bg-surface-container-low text-foreground hover:bg-surface-container'
             }`}
-            title="实时运行 WebGAL 预览 (F5)"
-            aria-label="实时预览"
+            title="全屏运行实时画面"
+            aria-label="实时画面"
             aria-pressed={previewActive}
           >
             <Play className="size-3" />
-            <span className="hidden sm:inline">实时预览</span>
+            <span className="hidden sm:inline">试玩</span>
           </button>
         )}
 
-        {/* Tool Action: [↑ 打包发布] */}
+        {/* Core Action: Publish */}
         {onPublish && (
           <button
             type="button"
@@ -349,44 +322,79 @@ export function OllaicTopBar({
           </button>
         )}
 
-        {(onImport || onExport || onSnapshots || onToggleScript || onAutoSaveChange || onScriptViewChange) && (
+        {/* Secondary actions folded into overflow menu */}
+        {hasOverflowActions && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="ollaic-icon-button px-2 text-xs" aria-label="文件与编辑操作">更多</button>
+              <button
+                type="button"
+                className="ollaic-icon-button h-7 w-7 text-muted-foreground hover:text-foreground"
+                aria-label="文件与编辑操作"
+                title="更多操作"
+              >
+                <MoreHorizontal className="size-4" />
+              </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {onUndo && <DropdownMenuItem className="lg:hidden" disabled={fileDisabled} onSelect={onUndo}>撤销</DropdownMenuItem>}
-              {onRedo && <DropdownMenuItem className="lg:hidden" disabled={fileDisabled} onSelect={onRedo}>重做</DropdownMenuItem>}
-              {onSave && <DropdownMenuItem onSelect={onSave}>保存</DropdownMenuItem>}
+            <DropdownMenuContent align="end" className="w-48">
+              {onUndo && (
+                <DropdownMenuItem disabled={fileDisabled} onSelect={onUndo}>
+                  撤销 ({modKey}Z)
+                </DropdownMenuItem>
+              )}
+              {onRedo && (
+                <DropdownMenuItem disabled={fileDisabled} onSelect={onRedo}>
+                  重做 ({redoShortcut})
+                </DropdownMenuItem>
+              )}
+              {(onUndo || onRedo) && <DropdownMenuSeparator />}
+              {onSave && <DropdownMenuItem onSelect={onSave}>保存 ({modKey}S)</DropdownMenuItem>}
               {onOpenProject && <DropdownMenuItem onSelect={onOpenProject}>打开项目</DropdownMenuItem>}
+              {onOpenSceneManager && (
+                <DropdownMenuItem disabled={fileDisabled} onSelect={onOpenSceneManager}>
+                  场景管理
+                </DropdownMenuItem>
+              )}
               {onImport && <DropdownMenuItem disabled={fileDisabled} onSelect={onImport}>导入场景</DropdownMenuItem>}
               {onExport && <DropdownMenuItem onSelect={onExport}>导出场景</DropdownMenuItem>}
               {onSnapshots && <DropdownMenuItem disabled={fileDisabled} onSelect={onSnapshots}>快照管理</DropdownMenuItem>}
-              {onScriptViewChange && <>
-                <DropdownMenuItem disabled={fileDisabled} onSelect={() => onScriptViewChange('compact')}>剧本视图</DropdownMenuItem>
-                <DropdownMenuItem disabled={fileDisabled} onSelect={() => onScriptViewChange('stream')}>指令卡片</DropdownMenuItem>
-                <DropdownMenuItem disabled={fileDisabled} onSelect={() => onScriptViewChange('script')}>脚本源码</DropdownMenuItem>
-              </>}
-              {!onScriptViewChange && onToggleScript && <DropdownMenuItem disabled={fileDisabled} onSelect={onToggleScript}>{scriptMode ? '返回剧本视图' : '编辑源码'}</DropdownMenuItem>}
-              {onAutoSaveChange && <DropdownMenuCheckboxItem checked={autoSave} onCheckedChange={onAutoSaveChange}>自动保存</DropdownMenuCheckboxItem>}
+              {onScriptViewChange && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem disabled={fileDisabled} onSelect={() => onScriptViewChange('compact')}>
+                    连续剧本流
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={fileDisabled} onSelect={() => onScriptViewChange('stream')}>
+                    指令卡片视图
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={fileDisabled} onSelect={() => onScriptViewChange('script')}>
+                    脚本源码
+                  </DropdownMenuItem>
+                </>
+              )}
+              {!onScriptViewChange && onToggleScript && (
+                <DropdownMenuItem disabled={fileDisabled} onSelect={onToggleScript}>
+                  {scriptMode ? '返回剧本视图' : '编辑源码'}
+                </DropdownMenuItem>
+              )}
+              {onAutoSaveChange && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem checked={autoSave} onCheckedChange={onAutoSaveChange}>
+                    自动保存
+                  </DropdownMenuCheckboxItem>
+                </>
+              )}
+              {onSettings && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={onSettings}>应用设置</DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
 
-        {/* Settings */}
-        {onSettings && (
-          <button
-            type="button"
-            onClick={onSettings}
-            className="ollaic-icon-button h-7 w-7 text-muted-foreground hover:text-foreground"
-            aria-label="设置"
-            title="应用偏好设置"
-          >
-            <Settings className="size-4" />
-          </button>
-        )}
-
-        {/* Side Panel Toggle */}
+        {/* On-demand AI Assistant Toggle */}
         {onToggleAgent && (
           <button
             type="button"

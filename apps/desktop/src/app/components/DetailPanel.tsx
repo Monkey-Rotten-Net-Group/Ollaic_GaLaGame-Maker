@@ -31,7 +31,9 @@ interface DetailPanelProps {
   node: WebGalNode;
   onUpdateNode: (updates: Partial<WebGalNode>) => void;
   onDeleteNode: () => void;
-  onClose: () => void;
+  onClose?: () => void;
+  /** Flat single-layer mode for embedding inside the right workspace pane. */
+  embedded?: boolean;
   characterNames?: string[];
   projectPath?: string;
   characters?: Character[];
@@ -70,8 +72,8 @@ const typeOptions: { value: WebGalCommandType; label: string }[] = [
 ];
 
 const inputClass =
-  'w-full px-3.5 py-2 bg-input-background border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 text-sm transition-colors';
-const labelClass = 'block text-xs uppercase tracking-widest text-muted-foreground mb-1.5';
+  'w-full px-3 py-1.5 bg-input-background border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/40 text-sm transition-colors';
+const labelClass = 'block text-xs font-medium text-muted-foreground mb-1.5';
 
 function RoundedSelect({
   value,
@@ -137,6 +139,7 @@ export function DetailPanel({
   onUpdateNode,
   onDeleteNode,
   onClose,
+  embedded = false,
   characterNames,
   projectPath,
   characters = [],
@@ -164,35 +167,43 @@ export function DetailPanel({
   }, [projectId, projectPath]);
 
   return (
-    <div className="flex-1 border-r border-border bg-card/50 backdrop-blur-sm flex flex-col overflow-hidden">
-      {/* Header - Exactly 40px (h-10) aligned with left and right columns */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3.5 bg-surface-container-low/70 select-none">
-        <div className="flex min-w-0 items-center gap-1.5 truncate">
-          <span className="text-xs font-semibold text-foreground truncate">
-            指令编辑 · {commandLabels[node.type]}
-          </span>
+    <div
+      className={
+        embedded
+          ? 'flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent'
+          : 'flex-1 border-r border-border bg-card/50 backdrop-blur-sm flex flex-col overflow-hidden'
+      }
+    >
+      {!embedded && (
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3.5 bg-surface-container-low/70 select-none">
+          <div className="flex min-w-0 items-center gap-1.5 truncate">
+            <span className="text-xs font-semibold text-foreground truncate">
+              指令编辑 · {commandLabels[node.type]}
+            </span>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full p-1 text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors shrink-0"
+              aria-label="关闭"
+              title="关闭面板"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full p-1 text-muted-foreground hover:bg-surface-container hover:text-foreground transition-colors shrink-0"
-          aria-label="关闭"
-          title="关闭面板"
-        >
-          <X className="size-3.5" />
-        </button>
-      </div>
+      )}
 
       {/* Fields */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3.5">
         {/* Type selector */}
         <div>
-          <label className={`${labelClass} font-mono-family`}>指令类型</label>
+          <label className={labelClass}>指令类型</label>
           <RoundedSelect
             value={node.type}
             options={typeOptions}
             onChange={(val) => onUpdateNode({ type: val as WebGalCommandType })}
-            className="font-mono-family"
             aria-label="指令类型"
           />
         </div>
@@ -202,39 +213,38 @@ export function DetailPanel({
 
         {/* Common flags */}
         <div className="pt-3 border-t border-border space-y-3">
-          <label className={`${labelClass} font-mono-family`}>通用选项</label>
+          <label className={labelClass}>通用选项</label>
 
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
             <input
               type="checkbox"
               checked={node.next ?? false}
               onChange={(e) => onUpdateNode({ next: e.target.checked })}
               className="rounded border-border"
             />
-            <span>-next (立即执行下一条)</span>
+            <span>立即衔接下一条（-next）</span>
           </label>
 
           <div>
-            <label className={`${labelClass} font-mono-family`}>条件 (-when)</label>
+            <label className={labelClass}>触发条件（-when）</label>
             <input
               type="text"
               value={node.when || ''}
               onChange={(e) => onUpdateNode({ when: e.target.value || undefined })}
               className={`${inputClass} font-mono-family`}
               placeholder="例: score>10"
-
               aria-label="条件"
             />
           </div>
         </div>
       </div>
 
-      {/* Actions - Subtle and refined */}
-      <div className="p-3 border-t border-border flex items-center justify-end">
+      {/* Actions */}
+      <div className="px-3.5 py-2.5 border-t border-border flex items-center justify-end">
         <button
           type="button"
           onClick={onDeleteNode}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-colors"
+          className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-colors"
           aria-label="删除指令"
           title="删除此指令"
         >

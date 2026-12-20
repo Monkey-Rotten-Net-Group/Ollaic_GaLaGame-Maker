@@ -176,13 +176,13 @@ describe('ScriptCommandStream compact view', () => {
     const onJumpToIndex = vi.fn();
     const onCopyNode = vi.fn();
     const { props } = renderStream({ onJumpToIndex, onCopyNode });
-    const run = screen.getByRole('button', { name: '运行到此处第 1 行' });
+    const row = screen.getByRole('button', { name: /故事开始/ }).closest('[data-cmd-card]')!;
+    const run = within(row as HTMLElement).getByRole('button', { name: '同步实时画面到此行' });
     run.focus();
     await user.keyboard('{Enter}');
     expect(onJumpToIndex).toHaveBeenCalledExactlyOnceWith(0);
     expect(props.onSelectNode).not.toHaveBeenCalled();
 
-    const row = screen.getByRole('button', { name: /故事开始/ }).closest('[data-cmd-card]')!;
     const menu = within(row as HTMLElement).getByRole('button', { name: '更多操作' });
     menu.focus();
     await user.keyboard('{Enter}');
@@ -192,6 +192,132 @@ describe('ScriptCommandStream compact view', () => {
 
     fireEvent.click(within(row as HTMLElement).getByText('林夏', { selector: 'span' }));
     expect(props.onSelectNode).toHaveBeenCalledExactlyOnceWith(nodes[0]);
+  });
+
+  it('omits line numbers and English command badges in the dual-column script flow', () => {
+    renderStream();
+    expect(screen.queryByText('01')).not.toBeInTheDocument();
+    expect(screen.queryByText('TEXT_CMD')).not.toBeInTheDocument();
+    expect(screen.queryByText('BG_LOAD')).not.toBeInTheDocument();
+    expect(screen.getByText('背景')).toBeInTheDocument();
+    expect(screen.getByText('studio.png')).toBeInTheDocument();
+  });
+
+  it('folds leading intro and setVar commands by default and expands them on demand', async () => {
+    const user = userEvent.setup();
+    const setupNodes: WebGalNode[] = [
+      { id: 'intro1', type: 'intro', introLines: ['雨夜开场'], content: '雨夜开场', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'var1', type: 'setVar', varName: 'trust', varValue: '1', content: 'trust=1', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'var2', type: 'setVar', varName: 'day', varValue: '2', content: 'day=2', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      ...nodes,
+    ];
+
+    renderStream({ nodes: setupNodes });
+    const toggle = screen.getByRole('button', { name: /开场初始化/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('trust = 1')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('雨夜开场')).toBeInTheDocument();
+    expect(screen.getByText('trust = 1')).toBeInTheDocument();
+    expect(screen.getByText('day = 2')).toBeInTheDocument();
+  });
+
+  it('expands a per-line WebGAL source editor on demand and applies edits', async () => {
+    const user = userEvent.setup();
+    const onSerializeNode = vi.fn(async () => '林夏:故事开始。;');
+    const onApplyNodeSource = vi.fn(async () => {});
+
+    renderStream({ onSerializeNode, onApplyNodeSource });
+    const row = screen.getByRole('button', { name: /故事开始/ }).closest('[data-cmd-card]')!;
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'WebGAL 源码' }));
+
+    const input = await screen.findByLabelText('单行 WebGAL 源码');
+    await waitFor(() => expect(input).toHaveValue('林夏:故事开始。;'));
+
+    await user.clear(input);
+    await user.type(input, '林夏:改写后的台词。;');
+    await user.click(screen.getByRole('button', { name: '应用' }));
+
+    await waitFor(() => {
+      expect(onApplyNodeSource).toHaveBeenCalledWith('opening', '林夏:改写后的台词。;');
+    });
+  });
+
+  it('opens and edits a merged continuation line independently via its own source entry or row source button', async () => {
+    const user = userEvent.setup();
+    const onSerializeNode = vi.fn(async (node: WebGalNode) =>
+      node.character ? `${node.character}:${node.content};` : `${node.content};`,
+    );
+    const onApplyNodeSource = vi.fn(async () => true);
+
+    const { update } = renderStream({
+      selectedNode: nodes[3],
+      onSerializeNode,
+      onApplyNodeSource,
+    });
+
+    // Clicking the row-level WebGAL 源码 button while the continuation line is selected opens the continuation line.
+    const row = screen.getByRole('button', { name: /来到工作室/ }).closest('[data-cmd-card]')!;
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'WebGAL 源码' }));
+
+    const input = await screen.findByLabelText('单行 WebGAL 源码');
+    await waitFor(() => expect(input).toHaveValue('继续创作。;'));
+
+    await user.clear(input);
+    await user.type(input, '续接台词已修改。;');
+    await user.click(screen.getByRole('button', { name: '应用' }));
+
+    await waitFor(() => {
+      expect(onApplyNodeSource).toHaveBeenCalledWith('continuation', '续接台词已修改。;');
+    });
+
+    // Dedicated per-continuation-line WebGAL 源码 button also works even when the head line is selected.
+    update({ selectedNode: nodes[2] });
+    await user.click(screen.getByRole('button', { name: '续接台词 WebGAL 源码' }));
+    const contInput = await screen.findByLabelText('单行 WebGAL 源码');
+    await waitFor(() => expect(contInput).toHaveValue('继续创作。;'));
+  });
+
+  it('rejects multi-line paste and trailing content after semicolon in single-line source editor', async () => {
+    const user = userEvent.setup();
+    const onSerializeNode = vi.fn(async () => '林夏:故事开始。;');
+    const onApplyNodeSource = vi.fn(async () => true);
+
+    renderStream({ onSerializeNode, onApplyNodeSource });
+    const row = screen.getByRole('button', { name: /故事开始/ }).closest('[data-cmd-card]')!;
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'WebGAL 源码' }));
+
+    const editor = await screen.findByLabelText('单行 WebGAL 源码');
+    await waitFor(() => expect(editor).toHaveValue('林夏:故事开始。;'));
+
+    fireEvent.change(editor, { target: { value: '林夏:你好;保留备注' } });
+    await user.click(screen.getByRole('button', { name: '应用' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/分号后/);
+    expect(onApplyNodeSource).not.toHaveBeenCalled();
+
+    fireEvent.change(editor, { target: { value: '林夏:第一句;\n林夏:第二句;' } });
+    await user.click(screen.getByRole('button', { name: '应用' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/多行/);
+    expect(onApplyNodeSource).not.toHaveBeenCalled();
+  });
+
+  it('keeps the inline source editor open when onApplyNodeSource returns false (stale edit)', async () => {
+    const user = userEvent.setup();
+    const onSerializeNode = vi.fn(async () => '林夏:故事开始。;');
+    const onApplyNodeSource = vi.fn(async () => false);
+
+    renderStream({ onSerializeNode, onApplyNodeSource });
+    const row = screen.getByRole('button', { name: /故事开始/ }).closest('[data-cmd-card]')!;
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'WebGAL 源码' }));
+
+    const editor = await screen.findByLabelText('单行 WebGAL 源码');
+    await waitFor(() => expect(editor).toHaveValue('林夏:故事开始。;'));
+    await user.click(screen.getByRole('button', { name: '应用' }));
+
+    await waitFor(() => expect(onApplyNodeSource).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText('单行 WebGAL 源码')).toBeInTheDocument();
   });
 });
 describe('ScriptCommandStream production comments', () => {
