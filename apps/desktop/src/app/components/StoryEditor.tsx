@@ -343,17 +343,21 @@ export function StoryEditor() {
   const [newSceneOpen, setNewSceneOpen] = useState(false);
   const [charactersForAi, setCharactersForAi] = useState<Character[]>([]);
   const [characterColors, setCharacterColors] = useState<Record<string, string>>({});
+  const characterColorsRequestRef = useRef(0);
 
 
   const loadCharacterColors = useCallback(async (projectPath: string) => {
+    const requestId = ++characterColorsRequestRef.current;
     try {
       const refs = await listCharacterNames(projectPath);
       const map: Record<string, string> = {};
       refs.forEach((ref, idx) => {
         map[ref.name] = characterColor(idx);
       });
+      if (requestId !== characterColorsRequestRef.current) return;
       setCharacterColors(map);
     } catch {
+      if (requestId !== characterColorsRequestRef.current) return;
       setCharacterColors({});
     }
   }, []);
@@ -409,6 +413,10 @@ export function StoryEditor() {
         console.warn('[runtime] failed to set template dir from app settings:', e);
       });
     }
+  }, []);
+
+  useEffect(() => () => {
+    characterColorsRequestRef.current += 1;
   }, []);
 
   // ---------------------------------------------------------------------------
