@@ -11,8 +11,14 @@ export function useSceneGraphIndex(currentSceneName: string, nodes: WebGalNode[]
   const [headers, setHeaders] = useState<Record<string, SceneHeader>>({});
   const [links, setLinks] = useState<Record<string, SceneLink[]>>({});
   const previousNodesRef = useRef(nodes);
+  const refreshRequestRef = useRef(0);
+
+  useEffect(() => () => {
+    refreshRequestRef.current += 1;
+  }, []);
 
   const refresh = useCallback(async (projectPath: string, scenes: string[]) => {
+    const requestId = ++refreshRequestRef.current;
     const entries = await Promise.all(scenes.map(async (name) => {
       try {
         const path = await getScenePath(projectPath, name);
@@ -22,6 +28,7 @@ export function useSceneGraphIndex(currentSceneName: string, nodes: WebGalNode[]
         return [name, {}, [] as SceneLink[]] as const;
       }
     }));
+    if (requestId !== refreshRequestRef.current) return;
     setHeaders(Object.fromEntries(entries.map(([name, header]) => [name, header])));
     setLinks(Object.fromEntries(entries.map(([name, , sceneLinks]) => [name, sceneLinks])));
   }, []);
