@@ -48,9 +48,13 @@ export function insertSceneNode(
   type: WebGalCommandType,
   atIndex: number,
   id: string,
+  initialContent?: string,
 ): { nodes: WebGalNode[]; inserted: WebGalNode } {
   const index = Math.max(0, Math.min(atIndex, nodes.length));
   const inserted = createSceneNode(type, id, index);
+  if (initialContent !== undefined) {
+    inserted.content = initialContent;
+  }
   const next = reconnectSequentialNodes([...nodes.slice(0, index), inserted, ...nodes.slice(index)]);
   return {
     nodes: next,

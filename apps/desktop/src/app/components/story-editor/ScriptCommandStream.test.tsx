@@ -286,3 +286,65 @@ describe('ScriptCommandStream production comments', () => {
     expect(screen.queryByText(/作者备注/)).not.toBeInTheDocument();
   });
 });
+
+describe('ScriptCommandStream semantic sections and controls', () => {
+  it('splits single-background scenes on section comments and label nodes and supports collapsing', async () => {
+    const user = userEvent.setup();
+    const semanticNodes: WebGalNode[] = [
+      { id: 'd1', type: 'dialogue', character: '林夏', content: '开场对白。', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'sec1', type: 'comment', content: '小节：天台告白', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'd2', type: 'dialogue', character: '林夏', content: '风很大。', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'lbl1', type: 'label', labelName: 'branch_a', content: 'branch_a', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'd3', type: 'dialogue', character: '陆川', content: '分支台词。', flags: [], position: { x: 0, y: 0 }, connections: [] },
+    ];
+    renderStream({ nodes: semanticNodes });
+
+    expect(screen.getByText('3 个小节')).toBeInTheDocument();
+    expect(screen.getByText('天台告白')).toBeInTheDocument();
+    expect(screen.getByText('标签 · branch_a')).toBeInTheDocument();
+
+    await user.click(screen.getByText('天台告白').closest('.group')!);
+    expect(screen.queryByRole('button', { name: /风很大/ })).not.toBeInTheDocument();
+    // Partially collapsed exposes both expand-all and collapse-all controls.
+    expect(screen.getByRole('button', { name: '全部展开' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '全部折叠' }));
+    expect(screen.queryByRole('button', { name: /分支台词/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '全部折叠' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部展开' })).toBeVisible();
+  });
+
+  it('attaches a following changeBg to an explicit section comment without duplicating sections and numbers sequentially', () => {
+    const bgNodes: WebGalNode[] = [
+      { id: 'bg1', type: 'changeBg', asset: 'room.png', content: '', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'd1', type: 'dialogue', character: '林夏', content: '房间里。', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'bg2', type: 'changeBg', asset: 'street.png', content: '', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'd2', type: 'dialogue', character: '林夏', content: '街上。', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'sec2', type: 'comment', content: '# 尾声', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'lbl2', type: 'label', labelName: 'ending', content: 'ending', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'bg3', type: 'changeBg', asset: 'sunset.png', content: '', flags: [], position: { x: 0, y: 0 }, connections: [] },
+      { id: 'd3', type: 'dialogue', character: '林夏', content: '夕阳。', flags: [], position: { x: 0, y: 0 }, connections: [] },
+    ];
+    renderStream({ nodes: bgNodes });
+
+    expect(screen.getByText('3 个小节')).toBeInTheDocument();
+    expect(screen.getByText('小节 1 · room')).toBeInTheDocument();
+    expect(screen.getByText('小节 2 · street')).toBeInTheDocument();
+    const endingHeader = screen.getByText('尾声').closest('.group') as HTMLElement;
+    expect(endingHeader).toBeInTheDocument();
+    expect(within(endingHeader).getByText('sunset.png')).toBeInTheDocument();
+  });
+
+  it('inserts a section divider comment above the chosen row from the row menu', async () => {
+    const user = userEvent.setup();
+    const onInsertNode = vi.fn();
+    renderStream({ onInsertNode });
+
+    const row = screen.getByRole('button', { name: /来到工作室/ }).closest('[data-cmd-card]')!;
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '更多操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '插入小节分隔' }));
+
+    expect(onInsertNode).toHaveBeenCalledExactlyOnceWith('comment', 2, '小节：新小节');
+  });
+});
