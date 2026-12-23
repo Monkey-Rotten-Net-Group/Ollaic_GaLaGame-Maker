@@ -133,7 +133,7 @@ fn is_media_file(name: &str) -> bool {
     let lower = name.to_lowercase();
     let exts = [
         ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp3", ".ogg", ".wav", ".flac", ".aac",
-        ".mp4", ".webm", ".avi",
+        ".opus", ".mp4", ".webm", ".avi",
     ];
     exts.iter().any(|e| lower.ends_with(e))
 }
@@ -318,6 +318,13 @@ fn rename_asset_metadata(
     );
     rename_metadata_entry(&mut metadata.tags, &old_key, legacy_key, new_key.clone());
     rename_metadata_entry(&mut metadata.references, &old_key, legacy_key, new_key);
+    if category == "vocal" {
+        for card in metadata.voice_cards.values_mut() {
+            if card.voice_asset.as_deref() == Some(old_name) {
+                card.voice_asset = Some(new_name.to_owned());
+            }
+        }
+    }
     write_asset_metadata(project_path, &metadata)
 }
 
@@ -1242,6 +1249,55 @@ mod tests {
         assert_eq!(usages[0].command, "changeBg");
         assert_eq!(usages[0].line_number, 1);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn renaming_opus_keeps_voice_bindings_and_script_references() {
+        let root = std::env::temp_dir().join(format!("ollaic-vocal-{}", std::process::id()));
+        let project = root.to_string_lossy().to_string();
+        let scene = root.join("game/scene/start.txt");
+        fs::create_dir_all(root.join("game/vocal")).unwrap();
+        fs::create_dir_all(root.join("game/scene")).unwrap();
+        fs::write(root.join("game/vocal/old.opus"), b"audio").unwrap();
+        fs::write(&scene, "Alice:hello -vocal=old.opus;\nplayEffect:old.opus;").unwrap();
+        let mut metadata = AssetMetadata::default();
+        for id in ["a", "b"] {
+            metadata.voice_cards.insert(
+                id.into(),
+                VoiceAssetCard {
+                    voice_asset: Some("old.opus".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        write_asset_metadata(&project, &metadata).unwrap();
+        assert!(is_media_file("old.OPUS"));
+        assert_eq!(
+            find_asset_usages_locked(&project, "old.opus", Some("vocal"))
+                .unwrap()
+                .len(),
+            2
+        );
+        rename_asset(
+            project.clone(),
+            "vocal".into(),
+            "old.opus".into(),
+            "new.opus".into(),
+        )
+        .unwrap();
+        let saved = read_asset_metadata(&project).unwrap();
+        assert_eq!(saved.voice_cards.len(), 2);
+        assert!(saved
+            .voice_cards
+            .values()
+            .all(|c| c.voice_asset.as_deref() == Some("new.opus")));
+        assert_eq!(
+            find_asset_usages_locked(&project, "new.opus", Some("vocal"))
+                .unwrap()
+                .len(),
+            2
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

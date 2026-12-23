@@ -233,8 +233,16 @@ export function renameAssetMetadataFilename(
     }
   }
 
+  const voiceCards = { ...metadata.voiceCards };
+  if (category === 'vocal') {
+    for (const [id, card] of Object.entries(voiceCards)) {
+      if (card.voiceAsset === oldName) voiceCards[id] = { ...card, voiceAsset: newName };
+    }
+  }
+
   return {
     ...metadata,
+    voiceCards,
     aliases: renameAssetMetadataRecord(metadata.aliases, category, oldName, newName),
     descriptions: renameAssetMetadataRecord(metadata.descriptions, category, oldName, newName),
     tags: renameAssetMetadataRecord(metadata.tags, category, oldName, newName),

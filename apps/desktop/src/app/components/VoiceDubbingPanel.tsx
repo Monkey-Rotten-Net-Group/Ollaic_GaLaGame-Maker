@@ -1,3 +1,4 @@
+import { AUDIO_EXTENSIONS } from '../lib/audio-assets';
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import {
   Music, Trash2, Wand2, Upload, Loader2,
@@ -153,15 +154,17 @@ export function VoiceDubbingPanel({
     }
     return map;
   }, [characters]);
-  const timbreForCard = (card: VoiceAssetCard): string =>
-    voiceByCharacter.get((card.character ?? '').trim()) ?? '';
+  const timbreForCard = useCallback(
+    (card: VoiceAssetCard) => voiceByCharacter.get((card.character ?? '').trim()) ?? '',
+    [voiceByCharacter],
+  );
 
   // Filter cards
   const filteredCards = useMemo(() => voiceCards.filter((card) => {
     if (filterStatus === 'pending') return !isGenerated(card);
     if (filterStatus === 'done') return isGenerated(card);
     return true;
-  }), [voiceCards, filterStatus]);
+  }), [voiceCards, filterStatus, isGenerated]);
 
   // Group cards, then sort groups by name.
   const sortedGroups = useMemo(() => {
@@ -179,7 +182,7 @@ export function VoiceDubbingPanel({
 
   // Auto-expand all groups
   useEffect(() => {
-    setExpandedGroups(new Set(sortedGroups.map(([k]) => k)));
+    setExpandedGroups(new Set(sortedGroupKeys ? sortedGroupKeys.split('\u0000') : []));
   }, [groupMode, filterStatus, voiceCards.length, sortedGroupKeys]);
 
   const toggleGroup = (key: string) => {
@@ -287,7 +290,7 @@ export function VoiceDubbingPanel({
       setBatchRunning(false);
       setSelectedIds(new Set());
     }
-  }, [batchFormat, effectiveBatchModel, projectPath, voiceCards, selectedIds, onVoiceCardsChanged, isGenerated]);
+  }, [batchFormat, effectiveBatchModel, projectPath, voiceCards, selectedIds, onVoiceCardsChanged, isGenerated, timbreForCard]);
 
   // Single generate
   const handleSingleGenerate = useCallback(async (card: VoiceAssetCard) => {
@@ -335,7 +338,7 @@ export function VoiceDubbingPanel({
     try {
       const selected = await openDialog({
         title: '选择音频文件',
-        filters: [{ name: '音频', extensions: ['mp3', 'wav', 'ogg', 'flac', 'aac', 'opus'] }],
+        filters: [{ name: '音频', extensions: AUDIO_EXTENSIONS }],
         multiple: false,
       });
       if (!selected) { setImportingId(null); return; }
