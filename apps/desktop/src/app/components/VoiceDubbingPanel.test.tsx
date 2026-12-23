@@ -3,11 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { VoiceDubbingPanel } from './VoiceDubbingPanel';
 import type { VoiceAssetCard } from '../lib/assets-ipc';
-import {
-  generateBatchTts,
-  listenBatchTtsProgress,
-  getAiTtsConfig,
-} from '../lib/ai-ipc';
+import { generateBatchTts, listenBatchTtsProgress, getAiTtsConfig } from '../lib/ai-ipc';
 import { listCharacters } from '../lib/character-ipc';
 import { getScenePath, loadScene, saveScene } from '../lib/webgal-ipc';
 
@@ -60,9 +56,95 @@ describe('VoiceDubbingPanel single TTS generation', () => {
     vi.mocked(listenBatchTtsProgress).mockResolvedValue(vi.fn());
     vi.mocked(getScenePath).mockResolvedValue('/tmp/project/game/scene/scene1.txt');
     vi.mocked(loadScene).mockResolvedValue([
-      { id: 'node_1', type: 'dialogue', content: '你好，欢迎来到这里！', character: '爱丽丝', flags: [] } as any,
+      {
+        id: 'node_1',
+        type: 'dialogue',
+        content: '你好，欢迎来到这里！',
+        character: '爱丽丝',
+        flags: [],
+      } as any,
     ]);
     vi.mocked(saveScene).mockResolvedValue();
+  });
+
+  it('selects pending lines in collapsed scenes and characters without duplicates', async () => {
+    const user = userEvent.setup();
+    render(
+      <VoiceDubbingPanel
+        projectPath="/tmp/project"
+        voiceCards={[
+          mockVoiceCard,
+          { ...mockVoiceCard, id: 'bob', character: '鲍勃' },
+          { ...mockVoiceCard, id: 'done', voiceAsset: 'done.wav' },
+        ]}
+        selectedVoiceCard={null}
+        onSelectVoiceCard={vi.fn()}
+        onVoiceCardsChanged={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTitle('AI 生成')).toBeNull();
+    await user.click(screen.getByRole('checkbox', { name: '全选 scene1.txt' }));
+    expect(screen.getByText('生成选中 (2)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '按角色' }));
+    expect(screen.queryByTitle('AI 生成')).toBeNull();
+    await user.click(screen.getByRole('checkbox', { name: '全选 爱丽丝' }));
+    expect(screen.getByText('生成选中 (1)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '按场景' }));
+    expect(screen.getByRole('checkbox', { name: '全选 scene1.txt' })).toBePartiallyChecked();
+  });
+
+  it('keeps failed and newly selected cards after a partial batch', async () => {
+    const user = userEvent.setup();
+    vi.mocked(getAiTtsConfig).mockResolvedValue({
+      provider: 'openai',
+      model: 'tts-1',
+      api_key: 'key',
+      base_url: '',
+    });
+    let finish: (results: Awaited<ReturnType<typeof generateBatchTts>>) => void = () => {
+      throw new Error('Batch not started');
+    };
+    vi.mocked(generateBatchTts).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <VoiceDubbingPanel
+        projectPath="/tmp/project"
+        voiceCards={[
+          mockVoiceCard,
+          { ...mockVoiceCard, id: 'retry' },
+          { ...mockVoiceCard, id: 'later', character: '小明' },
+        ]}
+        selectedVoiceCard={null}
+        onSelectVoiceCard={vi.fn()}
+        onVoiceCardsChanged={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '按角色' }));
+    await user.click(screen.getByRole('checkbox', { name: '全选 爱丽丝' }));
+    await user.click(screen.getByRole('button', { name: '生成选中 (2)' }));
+    await user.click(await screen.findByRole('button', { name: /开始生成/ }));
+    await waitFor(() => expect(generateBatchTts).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('checkbox', { name: '全选 小明' }));
+    finish([
+      {
+        voiceCardId: mockVoiceCard.id,
+        status: 'done',
+        assetName: 'one.wav',
+        message: '',
+        index: 0,
+        total: 2,
+      },
+      { voiceCardId: 'retry', status: 'error', message: 'failed', index: 1, total: 2 },
+    ]);
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: '全选 爱丽丝' })).toBePartiallyChecked(),
+    );
+    expect(screen.getByRole('checkbox', { name: '全选 小明' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '生成选中 (2)' })).toBeEnabled();
   });
 
   it('parses comma-separated TTS model and passes single model to generateBatchTts', async () => {
@@ -96,10 +178,11 @@ describe('VoiceDubbingPanel single TTS generation', () => {
         selectedVoiceCard={null}
         onSelectVoiceCard={onSelectVoiceCard}
         onVoiceCardsChanged={onVoiceCardsChanged}
-      />
+      />,
     );
 
     // Find and click the single generation button for the voice card
+    await user.click(screen.getByRole('button', { name: /scene1.txt/ }));
     const generateBtn = screen.getByTitle('AI 生成');
     expect(generateBtn).toBeInTheDocument();
     await user.click(generateBtn);
@@ -157,7 +240,7 @@ describe('VoiceDubbingPanel single TTS generation', () => {
         selectedVoiceCard={null}
         onSelectVoiceCard={onSelectVoiceCard}
         onVoiceCardsChanged={onVoiceCardsChanged}
-      />
+      />,
     );
 
     // Select card and open batch generate dialog
@@ -184,6 +267,7 @@ describe('VoiceDubbingPanel single TTS generation', () => {
     });
 
     // Click single generate on the card
+    await user.click(screen.getByRole('button', { name: /scene1.txt/ }));
     const generateBtn = screen.getByTitle('AI 生成');
     await user.click(generateBtn);
 

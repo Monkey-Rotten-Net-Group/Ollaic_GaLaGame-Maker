@@ -1,3 +1,7 @@
+import { buildVoiceCards } from '../lib/audio-scenes';
+import { AudioAssetGroups } from './AudioAssetGroups';
+import { AUDIO_EXTENSIONS, isAudioExt } from '../lib/audio-assets';
+import { useAudioScenes } from '../hooks/useAudioScenes';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { convertFileSrc } from '@tauri-apps/api/core';
@@ -69,7 +73,7 @@ import {
   type AiProviderConfig,
   type AiMediaGenerationProgress,
 } from '../lib/ai-ipc';
-import { getScenePath, loadScene, openProject, saveScene } from '../lib/webgal-ipc';
+import { getScenePath, loadScene, saveScene } from '../lib/webgal-ipc';
 import type { WebGalNode } from '../lib/webgal-types';
 import { listCharacters } from '../lib/character-ipc';
 import { CharacterPanel } from './CharacterPanel';
@@ -84,7 +88,7 @@ type MusicCategory = 'bgm' | 'dubbing' | 'vocal';
 type SceneLibraryItem =
   | { kind: 'sceneCard'; card: SceneAssetCard; asset?: AssetInfo }
   | { kind: 'asset'; asset: AssetInfo };
-type VoiceLibraryItem = { kind: 'asset'; asset: AssetInfo };
+
 
 const musicTabs: { id: MusicCategory; label: string }[] = [
   { id: 'bgm', label: 'BGM 背景音乐' },
@@ -139,11 +143,6 @@ function isImageExt(ext: string): boolean {
   return ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(normalized);
 }
 
-function isAudioExt(ext: string): boolean {
-  const normalized = ext.toLowerCase().replace(/^\./, '');
-  return ['mp3', 'ogg', 'wav', 'flac', 'aac'].includes(normalized);
-}
-
 function formatCategory(category: string): string {
   const labels: Record<string, string> = {
     background: '背景',
@@ -170,41 +169,9 @@ function sceneCardTargetFilename(card: SceneAssetCard): string {
   return `${targetStem.replace(/\.(png|jpe?g|webp)$/i, '')}.png`;
 }
 
-function hashText(value: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function safeStem(value: string): string {
-  return value
-    .trim()
-    .replace(/\s+/g, '_')
-    .replace(/[\\/:*?"<>|#%&{}$!'@+`=]/g, '')
-    .slice(0, 32)
-    || 'voice';
-}
-
-function voiceCardId(character: string, text: string, emotion: string): string {
-  return hashText(`${character}\n${text}\n${emotion || '默认'}`);
-}
-
-function voiceTargetStem(character: string, sceneStem: string, lineNumber: number): string {
-  return `v_${safeStem(character || 'narrator')}_${safeStem(sceneStem)}_${lineNumber}`;
-}
-
-// Old naming scheme (`v_角色_<台词哈希>`); kept only to detect never-customized
-// stems so we can migrate them to the readable scene+line form.
-function legacyVoiceTargetStem(character: string, text: string): string {
-  return `v_${safeStem(character || 'narrator')}_${hashText(text).slice(0, 8)}`;
-}
-
 function normalizeVoiceFilename(value: string): string {
   const trimmed = value.trim();
-  const withExtension = /\.(mp3|ogg|wav|flac|aac)$/i.test(trimmed) ? trimmed : `${trimmed}.wav`;
+  const withExtension = isAudioExt(trimmed.slice(trimmed.lastIndexOf('.'))) ? trimmed : `${trimmed}.wav`;
   return withExtension
     .replace(/\s+/g, '_')
     .replace(/[\\/:*?"<>|#%&{}$!'@+`=]/g, '')
@@ -212,7 +179,7 @@ function normalizeVoiceFilename(value: string): string {
 }
 
 function voiceFilenameStem(filename: string): string {
-  return normalizeVoiceFilename(filename).replace(/\.(mp3|ogg|wav|flac|aac)$/i, '');
+  return normalizeVoiceFilename(filename).replace(/\.[^.]+$/, '');
 }
 
 function getImportConfig(tab: TabId, musicCategory: MusicCategory) {
@@ -235,7 +202,7 @@ function getImportConfig(tab: TabId, musicCategory: MusicCategory) {
     return {
       title: `上传${musicCategoryLabels[musicCategory]}`,
       buttonLabel: `上传${musicCategoryLabels[musicCategory]}`,
-      filters: [{ name: '音频文件', extensions: ['mp3', 'ogg', 'wav', 'flac', 'aac'] }],
+      filters: [{ name: '音频文件', extensions: AUDIO_EXTENSIONS }],
     };
   }
   return {
@@ -314,18 +281,19 @@ export function AssetManager() {
   const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
   const [assetUsages, setAssetUsages] = useState<AssetUsage[]>([]);
   const [metadata, setMetadata] = useState<AssetMetadata>(() => emptyAssetMetadata());
+  const [metadataPath, setMetadataPath] = useState('');
   const metadataRef = useRef<AssetMetadata>(emptyAssetMetadata());
   const [referenceUploading, setReferenceUploading] = useState(false);
   const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
   const [editingSceneCard, setEditingSceneCard] = useState<SceneAssetCard | null>(null);
   const [selectedSceneCard, setSelectedSceneCard] = useState<SceneAssetCard | null>(null);
   const [selectedCgCard, setSelectedCgCard] = useState<SceneAssetCard | null>(null);
-  const [voiceCards, setVoiceCards] = useState<VoiceAssetCard[]>([]);
   const [selectedVoiceCard, setSelectedVoiceCard] = useState<VoiceAssetCard | null>(null);
   const [aiAssetPrompt, setAiAssetPrompt] = useState('');
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   // BGM references scanned from scene scripts: filename + whether the file exists.
-  const [bgmReferences, setBgmReferences] = useState<{ filename: string; exists: boolean }[]>([]);
+  const [audioRevision, setAudioRevision] = useState(0);
+  const [vocalView, setVocalView] = useState<'grid' | 'list'>('list');
 
   // Real data state
   const [projectPath, setProjectPath] = useState<string>(() => {
@@ -387,45 +355,46 @@ export function AssetManager() {
   }, [searchParams]);
 
   // Load assets on mount and tab change
-  const loadAssetsForTab = useCallback(async (tab: TabId, path: string, musicSubtab: MusicCategory) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const cats = tab === 'music'
-        ? [musicSubtab === 'dubbing' ? 'vocal' : musicSubtab]
-        : tabToCategories(tab);
-      const results = await Promise.all(cats.map(c => listAssets(path, c)));
-      const all = results.flat();
-      setAssets(all);
-    } catch (e) {
-      setError(String(e));
-      setAssets([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  // Load all assets for counts and "all folders" view
+  const allAssetsRequest = useRef(0);
   const loadAllAssets = useCallback(async (path: string) => {
+    const request = ++allAssetsRequest.current;
     try {
       const all = await listAllAssets(path);
-      setAllAssets(all);
+      if (request === allAssetsRequest.current) setAllAssets(all);
     } catch {
-      // Non-fatal
+      // Counts can remain visible if refreshing the project inventory fails.
     }
   }, []);
 
   useEffect(() => {
     if (!projectPath) return;
-    loadAssetsForTab(activeTab, projectPath, musicCategory);
-    loadAllAssets(projectPath);
-    // 切换到场景 Tab 时重新加载 metadata，以便看到脚本流中新建的场景卡片
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const categories = activeTab === 'music'
+      ? [musicCategory === 'dubbing' ? 'vocal' : musicCategory]
+      : tabToCategories(activeTab);
+    Promise.all(categories.map((category) => listAssets(projectPath, category)))
+      .then((results) => {
+        if (!cancelled) setAssets(results.flat());
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setError(String(error));
+        setAssets([]);
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    void loadAllAssets(projectPath);
     if (activeTab === 'scene') {
       loadAssetMetadata(projectPath, projectId)
-        .then(applyMetadata)
-        .catch((e) => setError(String(e)));
+        .then((next) => { if (!cancelled) applyMetadata(next); })
+        .catch((error) => { if (!cancelled) setError(String(error)); });
     }
-  }, [projectPath, activeTab, musicCategory, loadAssetsForTab, loadAllAssets, applyMetadata, projectId]);
+    return () => {
+      cancelled = true;
+      allAssetsRequest.current += 1;
+    };
+  }, [projectPath, activeTab, musicCategory, loadAllAssets, applyMetadata, projectId]);
 
   useEffect(() => {
     if (!projectPath) return;
@@ -445,9 +414,12 @@ export function AssetManager() {
   useEffect(() => {
     if (!projectPath) return;
     let cancelled = false;
+    setMetadataPath('');
     loadAssetMetadata(projectPath, projectId)
       .then((next) => {
-        if (!cancelled) applyMetadata(next);
+        if (cancelled) return;
+        applyMetadata(next);
+        setMetadataPath(projectPath);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -455,141 +427,63 @@ export function AssetManager() {
     return () => { cancelled = true; };
   }, [applyMetadata, projectId, projectPath]);
 
-  useEffect(() => {
-    const isVoiceWorkspace = activeTab === 'music' && (musicCategory === 'dubbing' || musicCategory === 'vocal');
-    if (!projectPath || (!isVoiceWorkspace && activeTab !== 'dubbing')) {
-      if (!isVoiceWorkspace && activeTab !== 'dubbing') setVoiceCards([]);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const info = await openProject(projectPath);
-        const cardMap = new Map<string, VoiceAssetCard>();
-        let metadataChanged = false;
-        const nextMetadata: AssetMetadata = {
-          ...metadataRef.current,
-          voiceCards: { ...(metadataRef.current.voiceCards ?? {}) },
-        };
-        for (const sceneName of info.scenes) {
-          const scenePath = await getScenePath(projectPath, sceneName);
-          const nodes = await loadScene(scenePath);
-          nodes.forEach((node: WebGalNode, index: number) => {
-            if (node.type !== 'dialogue') return;
-            const text = node.content.trim();
-            if (!text) return;
-            const character = (node.character ?? '').trim();
-            const storedCards = nextMetadata.voiceCards ?? {};
-            const legacyId = hashText(`${character}\n${text}`);
-            const legacyStored = storedCards[legacyId];
-            const emotion = legacyStored?.emotion || '默认';
-            const id = voiceCardId(character, text, emotion);
-            if ((nextMetadata.deletedVoiceCards ?? []).includes(id)) return;
-            const stored = storedCards[id] ?? legacyStored;
-            const sceneStem = sceneName.replace(/\.txt$/i, '');
-            const freshStem = voiceTargetStem(character, sceneStem, index + 1);
-            // Use the readable scene+line stem for new cards, and migrate any
-            // still using the auto-generated hash stem; keep manually edited ones.
-            const isAutoStem =
-              !stored?.targetStem
-              || stored.targetStem === legacyVoiceTargetStem(character, text);
-            const targetStem = isAutoStem ? freshStem : stored.targetStem;
-            const linkedVoice = stored?.voiceAsset ?? node.voice ?? null;
-            const voiceAsset = linkedVoice && vocalAssetNames.has(linkedVoice) ? linkedVoice : null;
-            const existing = cardMap.get(id);
-            const usage: AssetUsage = {
-              sceneFile: sceneName,
-              lineNumber: index + 1,
-              lineContent: `${character ? `${character}:` : ':'}${text};`,
-              command: 'voice',
-            };
-            if (existing) {
-              existing.usages = [...(existing.usages ?? []), usage];
-              if (!existing.voiceAsset && voiceAsset) existing.voiceAsset = voiceAsset;
-              return;
-            }
-            const card: VoiceAssetCard = {
-              id,
-              character,
-              text,
-              emotion: stored?.emotion || emotion,
-              voiceAsset,
-              targetStem,
-              prompt: stored?.prompt || '',
-              usages: [usage],
-            };
-            cardMap.set(id, card);
+  const audioCategory = activeTab === 'music' ? musicCategory : activeTab === 'dubbing' ? 'dubbing' : null;
+  const currentView = audioCategory === 'vocal' ? vocalView : viewMode;
+  const changeView = audioCategory === 'vocal' ? setVocalView : setViewMode;
+  const { scenes: audioScenes, updateScene } = useAudioScenes(projectPath, !!audioCategory, audioRevision, setError);
+  const needsVoiceCards = audioCategory === 'vocal' || audioCategory === 'dubbing';
+  const { cards: voiceCards, additions } = useMemo(
+    () => buildVoiceCards(needsVoiceCards && metadataPath === projectPath ? audioScenes : [], {
+      voiceCards: metadata.voiceCards,
+      deletedVoiceCards: metadata.deletedVoiceCards,
+    }, vocalAssetNames),
+    [audioScenes, metadata.voiceCards, metadata.deletedVoiceCards, vocalAssetNames, metadataPath, projectPath, needsVoiceCards],
+  );
 
-            const storedCard = nextMetadata.voiceCards[id];
-            if (
-              !storedCard
-              || storedCard.character !== card.character
-              || storedCard.text !== card.text
-              || storedCard.emotion !== card.emotion
-              || storedCard.targetStem !== card.targetStem
-              || (storedCard.prompt ?? '') !== card.prompt
-            ) {
-              nextMetadata.voiceCards[id] = {
-                id: card.id,
-                character: card.character,
-                text: card.text,
-                emotion: card.emotion,
-                voiceAsset: stored?.voiceAsset ?? null,
-                targetStem: card.targetStem,
-                prompt: card.prompt,
-              };
-              metadataChanged = true;
-            }
-          });
-        }
-        if (metadataChanged) {
-          await saveAssetMetadata(projectPath, nextMetadata);
-          if (!cancelled) applyMetadata(nextMetadata);
-        }
-        if (!cancelled) setVoiceCards(Array.from(cardMap.values()));
-      } catch (e) {
-        if (!cancelled) {
-          setVoiceCards([]);
-          setError(String(e));
+  useEffect(() => {
+    if (!projectPath || audioCategory !== 'dubbing' || !Object.keys(additions).length) return;
+    const current = metadataRef.current;
+    const next = { ...current, voiceCards: { ...current.voiceCards, ...additions } };
+    let cancelled = false;
+    saveAssetMetadata(projectPath, next).then(() => {
+      if (!cancelled && metadataRef.current === current) applyMetadata(next);
+    }).catch((error) => {
+      if (!cancelled) setError(String(error));
+    });
+    return () => { cancelled = true; };
+  }, [additions, applyMetadata, audioCategory, projectPath]);
+
+  const { voices, effects, audioReferences } = useMemo(() => {
+    const voices = new Set<string>();
+    const effects = new Set<string>();
+    const bgms = new Set<string>();
+    for (const { nodes } of audioScenes) {
+      if (audioCategory === 'bgm') {
+        for (const name of extractSceneBgmAssets(nodes)) bgms.add(name);
+      } else if (audioCategory === 'vocal') {
+        for (const node of nodes) {
+          if (node.voice) voices.add(node.voice);
+          if (node.type !== 'playEffect') continue;
+          const name = (node.asset || node.content).trim();
+          if (name && name !== 'none') effects.add(name);
         }
       }
-    })();
-    return () => { cancelled = true; };
-  }, [activeTab, applyMetadata, musicCategory, projectPath, metadata, vocalAssetNames]);
-
-  // Scan scene scripts for bgm: references so BGM mirrors the background-image
-  // model: a referenced file that doesn't exist yet becomes a "to-generate" item.
-  useEffect(() => {
-    const isBgmWorkspace = activeTab === 'music' && musicCategory === 'bgm';
-    if (!projectPath || !isBgmWorkspace) {
-      if (!isBgmWorkspace) setBgmReferences([]);
-      return;
     }
-    let cancelled = false;
-    (async () => {
-      try {
-        const info = await openProject(projectPath);
-        const seen = new Set<string>();
-        const refs: { filename: string; exists: boolean }[] = [];
-        for (const sceneName of info.scenes) {
-          const scenePath = await getScenePath(projectPath, sceneName);
-          const nodes = await loadScene(scenePath);
-          for (const filename of extractSceneBgmAssets(nodes)) {
-            if (seen.has(filename)) continue;
-            seen.add(filename);
-            refs.push({ filename, exists: bgmAssetNames.has(filename) });
-          }
-        }
-        if (!cancelled) setBgmReferences(refs);
-      } catch (e) {
-        if (!cancelled) {
-          setBgmReferences([]);
-          setError(String(e));
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [activeTab, musicCategory, projectPath, bgmAssetNames]);
+    for (const card of Object.values(metadata.voiceCards)) {
+      if (card.voiceAsset) voices.add(card.voiceAsset);
+    }
+    const isBgm = audioCategory === 'bgm';
+    const audioReferences = Array.from(isBgm ? bgms : effects, (filename) => ({
+      filename,
+      exists: (isBgm ? bgmAssetNames : vocalAssetNames).has(filename),
+    }));
+    return { voices, effects, audioReferences };
+  }, [audioCategory, audioScenes, metadata.voiceCards, bgmAssetNames, vocalAssetNames]);
+
+  function usageLabel(filename: string) {
+    if (voices.has(filename)) return effects.has(filename) ? '语音 / 音效' : '语音';
+    return effects.has(filename) ? '音效' : '未分类';
+  }
 
   const aliasForAsset = useCallback((asset: Pick<AssetInfo, 'category' | 'name'>): string =>
     assetMetadataEntry(metadata.aliases, asset.category, asset.name) ?? '', [metadata.aliases]);
@@ -659,17 +553,6 @@ export function AssetManager() {
     });
   }, [assets, searchQuery, metadata]);
 
-  const voiceLibraryItems: VoiceLibraryItem[] = useMemo(() => {
-    const fileItems = assets
-      .filter((asset) => asset.category === 'vocal')
-      .map((asset) => ({ kind: 'asset' as const, asset }));
-    const q = searchQuery.toLowerCase();
-    return fileItems.filter((item) => {
-      if (!q) return true;
-      return item.asset.name.toLowerCase().includes(q) || aliasForAsset(item.asset).toLowerCase().includes(q);
-    });
-  }, [assets, searchQuery, aliasForAsset]);
-
   // Tab counts reflect total cards in library (files + planned cards)
   const tabCounts = {
     scene:
@@ -688,14 +571,18 @@ export function AssetManager() {
     dubbing: 0,
   };
 
-  const handleCopyAssetCommand = useCallback((asset: AssetInfo) => {
-    const isAudio = isAudioExt(asset.extension);
-    const cmd = isAudio
-      ? (asset.category === 'vocal' ? `playEffect:${asset.name};` : `bgm:${asset.name};`)
-      : `changeBg:${asset.name} -next;`;
-    void navigator.clipboard.writeText(cmd);
-    toast.success(`已复制指令：${cmd}`);
-  }, []);
+  const handleCopyAssetCommand = async (asset: AssetInfo, voice = false) => {
+    const filename = encodeURIComponent(asset.name);
+    const cmd = asset.category === 'vocal'
+      ? voice ? `-vocal=./game/vocal/${filename}` : `playEffect:${filename};`
+      : isAudioExt(asset.extension) ? `bgm:${asset.name};` : `changeBg:${asset.name} -next;`;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      toast.success(`已复制指令：${cmd}`);
+    } catch (error) {
+      setError(`复制失败：${String(error)}`);
+    }
+  };
 
   const importConfig = getImportConfig(activeTab, musicCategory);
   const showAiAction = activeTab !== 'music';
@@ -772,13 +659,11 @@ export function AssetManager() {
     if (fullNewName === selectedAsset.name) return;
     try {
       await flushAssetMetadataSaves(projectPath);
-      const usages = selectedAsset.category === 'background'
-        ? await findAssetUsages(projectPath, selectedAsset.name, selectedAsset.category)
-        : [];
+      const usages = await findAssetUsages(projectPath, selectedAsset.name, selectedAsset.category);
       if (usages.length > 0) {
         const ok = await confirmAction({
           title: '重命名并更新引用？',
-          description: `该图片被 ${usages.length} 处剧本引用，重命名后将同步更新这些引用。\n\n${selectedAsset.name} → ${fullNewName}`,
+          description: `该素材被 ${usages.length} 处剧本引用，重命名后将同步更新这些引用。\n\n${selectedAsset.name} → ${fullNewName}`,
           confirmLabel: '重命名',
         });
         if (!ok) return;
@@ -797,6 +682,7 @@ export function AssetManager() {
       );
       await saveAssetMetadata(projectPath, nextMetadata);
       applyMetadata(nextMetadata);
+      if (isAudioExt(info.extension)) setAudioRevision((revision) => revision + 1);
       setSelectedAsset(info);
       if (selectedSceneCard?.imageAsset === selectedAsset.name) {
         setSelectedSceneCard({ ...selectedSceneCard, imageAsset: fullNewName });
@@ -851,7 +737,7 @@ export function AssetManager() {
       title: isAudioReference ? '上传参考音频' : '上传参考图',
       filters: [{
         name: isAudioReference ? '音频文件' : '图片文件',
-        extensions: isAudioReference ? ['mp3', 'ogg', 'wav', 'flac', 'aac'] : ['png', 'jpg', 'jpeg', 'webp'],
+        extensions: isAudioReference ? AUDIO_EXTENSIONS : ['png', 'jpg', 'jpeg', 'webp'],
       }],
     });
     if (!path) return;
@@ -1114,11 +1000,9 @@ export function AssetManager() {
     const currentMetadata = metadataRef.current;
     const normalizedCard = {
       ...card,
-      id: voiceCardId(card.character, card.text, card.emotion || '默认'),
       emotion: card.emotion || '默认',
     };
     const nextVoiceCards = { ...(currentMetadata.voiceCards ?? {}) };
-    if (normalizedCard.id !== card.id) delete nextVoiceCards[card.id];
     nextVoiceCards[normalizedCard.id] = {
       id: normalizedCard.id,
       character: normalizedCard.character,
@@ -1134,7 +1018,6 @@ export function AssetManager() {
       deletedVoiceCards: (currentMetadata.deletedVoiceCards ?? []).filter((id) => id !== normalizedCard.id && id !== card.id),
     });
     setSelectedVoiceCard(normalizedCard);
-    setVoiceCards((current) => current.map((item) => item.id === card.id ? normalizedCard : item));
   }, [persistMetadata]);
 
   const handleDeleteSceneCard = useCallback(async (card: SceneAssetCard) => {
@@ -1187,7 +1070,8 @@ export function AssetManager() {
       ? nodes.map((node, nodeIndex) => nodeIndex === index ? { ...node, content: assetName, asset: assetName } : node)
       : [nextNode, ...nodes];
     await saveScene(scenePath, nextNodes);
-  }, [projectPath]);
+    updateScene(sceneFile, nextNodes);
+  }, [projectPath, updateScene]);
 
   const handleNewSceneCard = useCallback(() => {
     const index = Object.keys(metadataRef.current.sceneCards ?? {}).length + 1;
@@ -1364,9 +1248,9 @@ export function AssetManager() {
                 <div className="flex items-center rounded-lg border border-border/80 bg-surface-container-lowest p-0.5">
                   <button
                     type="button"
-                    onClick={() => setViewMode('grid')}
+                    onClick={() => changeView('grid')}
                     className={`p-1 rounded transition-colors ${
-                      viewMode === 'grid' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
+                      currentView === 'grid' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
                     }`}
                     aria-label="切换为网格视图"
                     title="网格视图"
@@ -1375,9 +1259,9 @@ export function AssetManager() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setViewMode('list')}
+                    onClick={() => changeView('list')}
                     className={`p-1 rounded transition-colors ${
-                      viewMode === 'list' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
+                      currentView === 'list' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
                     }`}
                     aria-label="切换为列表视图"
                     title="列表视图"
@@ -1432,6 +1316,7 @@ export function AssetManager() {
               <div className="flex-1 min-h-0 overflow-auto">
                 <VoiceDubbingPanel
                   projectPath={projectPath}
+                  onSceneSaved={updateScene}
                   voiceCards={voiceCards}
                   vocalAssetNames={vocalAssetNames}
                   selectedVoiceCard={selectedVoiceCard}
@@ -1462,7 +1347,7 @@ export function AssetManager() {
               </div>
             ) : (
               <>
-                <div className="flex-1 min-w-0 overflow-auto p-4 flex flex-col">
+                <div className={`flex-1 min-w-0 overflow-auto flex flex-col ${audioCategory === 'vocal' ? '' : 'p-4'}`}>
 
             {/* Error banner */}
             {error && (
@@ -1473,14 +1358,13 @@ export function AssetManager() {
               </div>
             )}
 
-            {/* Pending BGM (referenced by scripts but not yet generated) */}
-            {activeTab === 'music' && musicCategory === 'bgm' && bgmReferences.length > 0 && (
+            {audioReferences.length > 0 && audioCategory === 'bgm' && (
               <div className="mx-6 mt-2 rounded-md border border-border bg-secondary/20 p-3">
                 <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  脚本引用的 BGM（{bgmReferences.filter((r) => !r.exists).length} 个待导入）
+                  脚本引用的 BGM（{audioReferences.filter((r) => !r.exists).length} 个待导入）
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {bgmReferences.map((ref) => (
+                <div className="flex max-h-24 flex-wrap gap-2 overflow-y-auto">
+                  {audioReferences.map((ref) => (
                     <div
                       key={ref.filename}
                       className={`flex items-center gap-2 rounded border px-2 py-1 text-xs ${
@@ -1768,6 +1652,7 @@ export function AssetManager() {
               ) : activeTab === 'music' && musicCategory === 'dubbing' ? (
                 <VoiceDubbingPanel
                   projectPath={projectPath}
+                  onSceneSaved={updateScene}
                   voiceCards={voiceCards}
                   vocalAssetNames={vocalAssetNames}
                   selectedVoiceCard={selectedVoiceCard}
@@ -1783,122 +1668,26 @@ export function AssetManager() {
                     applyMetadata(m);
                   }}
                 />
-              ) : activeTab === 'music' && musicCategory === 'vocal' ? (
-                voiceLibraryItems.length === 0 ? (
-                  <p className="m-auto text-sm text-muted-foreground">
-                    {searchQuery ? '没有匹配的素材' : '暂无语音文件'}
-                  </p>
-                ) : (
-                  <div className={viewMode === 'grid' ? 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4' : 'space-y-2'}>
-                    {voiceLibraryItems.map((item) => {
-                      const asset = item.asset;
-                      const isSelected = selectedAsset?.path === asset.path;
-                      const title = aliasForAsset(asset) || asset.name;
-                      const subtitle = `${asset.extension.toUpperCase()} · ${getAudioDurationLabel(asset.path, audioDurations, audioMetadataErrors)}`;
-                      if (viewMode === 'list') {
-                        return (
-                          <div
-                            key={`asset-${asset.path}`}
-                            onClick={() => {
-                              setSelectedAsset(asset);
-                              setSelectedVoiceCard(null);
-                              setSelectedSceneCard(null);
-                              setEditingSceneCard(null);
-                            }}
-                            className={`flex items-center gap-4 p-4 rounded-lg cursor-pointer transition-all ${
-                              isSelected ? 'bg-primary/10 ring-1 ring-primary' : 'bg-card/50 hover:bg-card'
-                            }`}
-                          >
-                            <div className="w-16 h-16 rounded overflow-hidden bg-secondary/30 flex-shrink-0 flex items-center justify-center">
-                              <Music className="w-6 h-6 text-muted-foreground" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <h3 className="font-medium truncate">{title}</h3>
-                              <p className="text-sm text-muted-foreground truncate">{subtitle}</p>
-                              {(audioProgress[asset.path] ?? 0) > 0 && (
-                                <div className="mt-2 h-1 rounded bg-secondary overflow-hidden">
-                                  <div className="h-full bg-primary transition-all" style={{ width: `${Math.min((audioProgress[asset.path] ?? 0) * 100, 100)}%` }} />
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handlePlayToggle(asset.path); }}
-                                className="p-2 rounded-full hover:bg-secondary transition-colors"
-                                aria-label="切换音频播放"
-                              >
-                                {playingAudio === asset.path ? (
-                                  <Pause className="w-4 h-4" />
-                                ) : (
-                                  <Play className="w-4 h-4" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      }
-                      return (
-                        <div
-                          key={`asset-${asset.path}`}
-                          onClick={() => {
-                            setSelectedAsset(asset);
-                            setSelectedVoiceCard(null);
-                            setSelectedSceneCard(null);
-                            setEditingSceneCard(null);
-                          }}
-                          className={`group relative rounded-lg overflow-hidden cursor-pointer transition-all hover:scale-[1.02] ${
-                            isSelected
-                              ? 'ring-2 ring-primary shadow-[0_0_20px_color-mix(in_srgb,var(--color-warm-glow)_60%,transparent)]'
-                              : 'hover:ring-1 hover:ring-border bg-card'
-                          }`}
-                        >
-                          <div className="aspect-square bg-secondary/30 relative overflow-hidden flex flex-col items-center justify-center gap-4">
-                            <Music className="w-10 h-10 text-muted-foreground" />
-                            <div className="w-2/3 h-8 rounded overflow-hidden bg-[repeating-linear-gradient(90deg,color-mix(in_srgb,var(--color-primary)_25%,transparent)_0_3px,transparent_3px_7px)]" />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
-                              <div className="absolute right-2 top-2">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleDelete(asset);
-                                  }}
-                                  className="p-2 rounded-full bg-destructive/90 text-destructive-foreground hover:bg-destructive transition-colors"
-                                  aria-label="删除素材"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-                              <div className="absolute bottom-0 left-0 right-0 p-3 flex gap-2">
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); handlePlayToggle(asset.path); }}
-                                  className="p-2 rounded-full bg-primary/90 hover:bg-primary transition-colors"
-                                  aria-label="切换音频播放"
-                                >
-                                  {playingAudio === asset.path ? (
-                                    <Pause className="w-3 h-3 text-primary-foreground" />
-                                  ) : (
-                                    <Play className="w-3 h-3 text-primary-foreground" />
-                                  )}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                          <div className="p-3 bg-card border-t border-border">
-                            <h3 className="text-sm font-medium truncate mb-1">{title}</h3>
-                            <div className="text-xs text-muted-foreground truncate">{subtitle}</div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )
-              ) : filteredAssets.length === 0 ? (
+              ) : audioCategory !== 'vocal' && filteredAssets.length === 0 ? (
                 <p className="m-auto text-sm text-muted-foreground">
                   {searchQuery ? '没有匹配的素材' : '暂无素材'}
                 </p>
-              ) : viewMode === 'grid' ? (
+              ) : (
+                <AudioAssetGroups
+                  key={`${projectPath}:${audioCategory}`}
+                  vocal={audioCategory === 'vocal'}
+                  voices={voices}
+                  effects={effects}
+                  references={audioReferences}
+                  searching={!!searchQuery}
+                  allFiles={assets}
+                  files={filteredAssets}
+                  scenes={audioScenes}
+                  cards={voiceCards}
+                >
+                  {(items, checkbox) => currentView === 'grid' ? (
                 <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                  {filteredAssets.map((asset) => {
+                  {items.map((asset) => {
                     const thumbnail = getThumbnail(asset);
                     const isSelected = selectedAsset?.path === asset.path;
                     const progress = audioProgress[asset.path] ?? 0;
@@ -1919,6 +1708,9 @@ export function AssetManager() {
                             : 'border-border hover:border-secondary'
                         }`}
                       >
+                        {asset.category === 'vocal' && (
+                          <div className="absolute left-2 top-2 z-10">{checkbox(asset)}</div>
+                        )}
                         <div className={`${String(activeTab) === 'scene' ? 'aspect-video' : 'aspect-square'} ollaic-blueprint bg-surface-dim relative overflow-hidden`}>
                           {thumbnail ? (
                             <img
@@ -1980,6 +1772,9 @@ export function AssetManager() {
                             <div className="mb-1 truncate text-[11px] text-muted-foreground font-mono-family">{asset.name}</div>
                           )}
                           <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            {asset.category === 'vocal' && (
+                              <span className="rounded bg-secondary px-1">{usageLabel(asset.name)}</span>
+                            )}
                             <span>{asset.extension.toUpperCase()}</span>
                             {isAudioExt(asset.extension) && (
                               <span>{getAudioDurationLabel(asset.path, audioDurations, audioMetadataErrors)}</span>
@@ -2011,8 +1806,8 @@ export function AssetManager() {
                   })}
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {filteredAssets.map((asset) => {
+                <div className={audioCategory === 'vocal' ? 'ml-4 space-y-1' : 'space-y-2'}>
+                  {items.map((asset) => {
                     const thumbnail = getThumbnail(asset);
                     const isSelected = selectedAsset?.path === asset.path;
                     const progress = audioProgress[asset.path] ?? 0;
@@ -2027,13 +1822,14 @@ export function AssetManager() {
                           setSelectedVoiceCard(null);
                           setEditingSceneCard(null);
                         }}
-                        className={`ollaic-interactive flex cursor-pointer items-center gap-4 rounded border p-4 ${
+                        className={`ollaic-interactive flex cursor-pointer items-center ${asset.category === 'vocal' ? 'gap-3 rounded-sm px-3 py-1.5 hover:bg-surface-container-low' : 'gap-4 rounded border p-4'} ${
                           isSelected
                             ? 'bg-secondary/10 border-secondary'
                             : 'bg-surface-container-lowest border-border hover:border-secondary'
                         }`}
                       >
-                        <div className="w-16 h-16 rounded overflow-hidden bg-secondary/30 flex-shrink-0">
+                        {checkbox(asset)}
+                        <div className={asset.category === 'vocal' ? 'hidden' : 'w-16 h-16 rounded overflow-hidden bg-secondary/30 flex-shrink-0'}>
                           {thumbnail ? (
                             <img src={thumbnail} alt={asset.name} className="w-full h-full object-cover" />
                           ) : (
@@ -2047,10 +1843,10 @@ export function AssetManager() {
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <h3 className="font-medium truncate">{aliasForAsset(asset) || asset.name}</h3>
-                          <p className="text-sm text-muted-foreground">
+                          <h3 className={asset.category === 'vocal' ? 'truncate text-sm font-medium' : 'truncate font-medium'}>{aliasForAsset(asset) || asset.name}</h3>
+                          <p className={asset.category === 'vocal' ? 'truncate text-[11px] text-muted-foreground' : 'text-sm text-muted-foreground'}>
                             {aliasForAsset(asset) ? `${asset.name} · ` : ''}
-                            {formatCategory(asset.category)} · {asset.extension.toUpperCase()}
+                            {asset.category === 'vocal' ? usageLabel(asset.name) : formatCategory(asset.category)} · {asset.extension.toUpperCase()}
                             {isAudioExt(asset.extension) && (
                               <>
                                 {' · '}
@@ -2085,7 +1881,7 @@ export function AssetManager() {
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">{asset.extension.toUpperCase()}</span>
+
                           {isAudioExt(asset.extension) && (
                             <button
                               onClick={(e) => { e.stopPropagation(); handlePlayToggle(asset.path); }}
@@ -2099,11 +1895,24 @@ export function AssetManager() {
                               )}
                             </button>
                           )}
+                          <button
+                            type="button"
+                            aria-label="删除素材"
+                            className="rounded-full p-2 hover:bg-destructive/10 hover:text-destructive"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleDelete(asset);
+                            }}
+                          >
+                            <Trash2 className="size-4" />
+                          </button>
                         </div>
                       </div>
                     );
                   })}
                 </div>
+                  )}
+                </AudioAssetGroups>
               )}
             </div>
 
@@ -2180,7 +1989,15 @@ export function AssetManager() {
                       ) : (
                         <div className="flex h-full w-full items-center justify-center">
                           {isAudioExt(selectedAsset.extension) ? (
-                            <Music className="size-12 text-muted-foreground/40" />
+                            <button
+                              type="button"
+                              className="ollaic-interactive flex items-center gap-2 rounded bg-secondary px-3 py-2 text-xs"
+                              onClick={() => handlePlayToggle(selectedAsset.path)}
+                            >
+                              {playingAudio === selectedAsset.path ? <Pause className="size-4" /> : <Play className="size-4" />}
+                              {playingAudio === selectedAsset.path ? '停止试听' : '试听'}
+                              <span>{getAudioDurationLabel(selectedAsset.path, audioDurations, audioMetadataErrors)}</span>
+                            </button>
                           ) : (
                             <Image className="size-12 text-muted-foreground/30" />
                           )}
@@ -2205,7 +2022,7 @@ export function AssetManager() {
                           value={aliasForAsset(selectedAsset)}
                           onChange={(e) => handleAliasChange(selectedAsset, e.target.value)}
                           className="w-full px-2.5 py-1 bg-input-background border border-border rounded-md text-xs font-medium"
-                          placeholder={activeTab === 'scene' ? '例：教室 · 白天' : '例：悲伤主旋律'}
+                          placeholder={activeTab === 'scene' ? '例：教室 · 白天' : selectedAsset.category === 'vocal' ? '例：开场旁白、敲门声' : '例：悲伤主旋律'}
                           aria-label="素材显示名称"
                         />
                       </div>
@@ -2288,15 +2105,21 @@ export function AssetManager() {
 
                     {/* High-value Actions */}
                     <div className="pt-2 space-y-1.5 border-t border-border">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyAssetCommand(selectedAsset)}
-                        className="w-full h-8 rounded-lg bg-surface-container-low hover:bg-surface-container text-foreground text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
-                        title="复制或插入此素材的 WebGAL 剧本调用指令"
-                      >
-                        <CornerDownLeft className="size-3.5 text-primary" />
-                        <span>复制剧本引用指令</span>
-                      </button>
+                      {(selectedAsset.category === 'vocal'
+                        ? voices.has(selectedAsset.name) ? [true, false] : [false, true]
+                        : [false]).map((voice) => (
+                        <button
+                          key={String(voice)}
+                          type="button"
+                          onClick={() => handleCopyAssetCommand(selectedAsset, voice)}
+                          className="w-full h-8 rounded-lg bg-surface-container-low hover:bg-surface-container text-foreground text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
+                        >
+                          <CornerDownLeft className="size-3.5 text-primary" />
+                          {selectedAsset.category === 'vocal'
+                            ? voice ? '复制语音参数 -vocal' : '复制音效指令 playEffect'
+                            : '复制剧本引用指令'}
+                        </button>
+                      ))}
                       {supportsAssetGeneration(selectedAsset) && (
                         <button
                           type="button"

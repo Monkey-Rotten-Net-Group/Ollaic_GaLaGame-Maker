@@ -71,7 +71,7 @@ export function extractSceneBackgroundAssets(nodes: WebGalNode[]): string[] {
 }
 
 /** Collect all distinct BGM filenames referenced by bgm nodes. */
-export function extractSceneBgmAssets(nodes: WebGalNode[]): string[] {
+export function extractSceneBgmAssets(nodes: Pick<WebGalNode, 'type' | 'asset' | 'content'>[]): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
   for (const node of nodes) {
@@ -233,8 +233,16 @@ export function renameAssetMetadataFilename(
     }
   }
 
+  const voiceCards = { ...metadata.voiceCards };
+  if (category === 'vocal') {
+    for (const [id, card] of Object.entries(voiceCards)) {
+      if (card.voiceAsset === oldName) voiceCards[id] = { ...card, voiceAsset: newName };
+    }
+  }
+
   return {
     ...metadata,
+    voiceCards,
     aliases: renameAssetMetadataRecord(metadata.aliases, category, oldName, newName),
     descriptions: renameAssetMetadataRecord(metadata.descriptions, category, oldName, newName),
     tags: renameAssetMetadataRecord(metadata.tags, category, oldName, newName),

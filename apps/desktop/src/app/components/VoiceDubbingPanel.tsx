@@ -1,7 +1,12 @@
+import type { WebGalNode } from '../lib/webgal-types';
+import { VoiceToolbar } from './VoiceToolbar';
+import { VoiceGroup } from './VoiceGroup';
+import { toggleSelection } from '../lib/voice-groups';
+import { AUDIO_EXTENSIONS } from '../lib/audio-assets';
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import {
   Music, Trash2, Wand2, Upload, Loader2,
-  CheckSquare, Square, ChevronDown, ChevronRight,
+  CheckSquare, Square,
 } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { VoiceAssetCard, AssetUsage } from '../lib/assets-ipc';
@@ -28,6 +33,7 @@ interface Props {
   selectedVoiceCard: VoiceAssetCard | null;
   onSelectVoiceCard: (card: VoiceAssetCard | null) => void;
   onVoiceCardsChanged: () => void;
+  onSceneSaved?: (name: string, nodes: WebGalNode[]) => void;
 }
 
 type FilterStatus = 'all' | 'pending' | 'done';
@@ -60,6 +66,7 @@ async function writeVoiceFlagToScenes(
   projectPath: string,
   card: VoiceAssetCard,
   voiceFile: string,
+  onSaved?: (name: string, nodes: WebGalNode[]) => void,
 ): Promise<boolean> {
   const byScene = new Map<string, AssetUsage[]>();
   for (const usage of card.usages ?? []) {
@@ -80,7 +87,8 @@ async function writeVoiceFlagToScenes(
       for (const usage of usages) {
         const idx = (usage.lineNumber ?? 0) - 1;
         const node = nodes[idx];
-        if (!node || node.type !== 'dialogue') continue;
+        if (!node || (node.type !== 'dialogue' && node.type !== 'narrator')) continue;
+        if ((node.character ?? '').trim() !== card.character.trim()) continue;
         if ((node.content ?? '').trim() !== (card.text ?? '').trim()) continue;
         if (node.voice === voiceFile) continue;
         nodes[idx] = { ...node, voice: voiceFile };
@@ -88,6 +96,7 @@ async function writeVoiceFlagToScenes(
       }
       if (changed) {
         await saveScene(scenePath, nodes);
+        onSaved?.(sceneFile, nodes);
         wroteAny = true;
       }
     } catch (e) {
@@ -104,6 +113,7 @@ export function VoiceDubbingPanel({
   selectedVoiceCard,
   onSelectVoiceCard,
   onVoiceCardsChanged,
+  onSceneSaved,
 }: Props) {
   const [characters, setCharacters] = useState<Character[]>([]);
   const { confirm: confirmAction, confirmDialog } = useConfirmDialog();
@@ -118,18 +128,13 @@ export function VoiceDubbingPanel({
   const [batchModel, setBatchModel] = useState('');
   const [batchFormat, setBatchFormat] = useState('mp3');
   const [batchConfigError, setBatchConfigError] = useState<string | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+
   const [importingId, setImportingId] = useState<string | null>(null);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const isGenerated = useCallback(
     (card: VoiceAssetCard) => !!card.voiceAsset && (!vocalAssetNames || vocalAssetNames.has(card.voiceAsset)),
     [vocalAssetNames],
   );
-
-  // Reload metadata on mount so voice cards are fresh (e.g. after scene save)
-  useEffect(() => {
-    onVoiceCardsChanged();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 加载角色，用于按角色名查音色（CosyVoice 等需要固定音色 ID）。
   useEffect(() => {
@@ -153,15 +158,17 @@ export function VoiceDubbingPanel({
     }
     return map;
   }, [characters]);
-  const timbreForCard = (card: VoiceAssetCard): string =>
-    voiceByCharacter.get((card.character ?? '').trim()) ?? '';
+  const timbreForCard = useCallback(
+    (card: VoiceAssetCard) => voiceByCharacter.get((card.character ?? '').trim()) ?? '',
+    [voiceByCharacter],
+  );
 
   // Filter cards
   const filteredCards = useMemo(() => voiceCards.filter((card) => {
     if (filterStatus === 'pending') return !isGenerated(card);
     if (filterStatus === 'done') return isGenerated(card);
     return true;
-  }), [voiceCards, filterStatus]);
+  }), [voiceCards, filterStatus, isGenerated]);
 
   // Group cards, then sort groups by name.
   const sortedGroups = useMemo(() => {
@@ -175,38 +182,10 @@ export function VoiceDubbingPanel({
     }
     return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
   }, [filteredCards, groupMode]);
-  const sortedGroupKeys = sortedGroups.map(([key]) => key).join('\u0000');
-
-  // Auto-expand all groups
-  useEffect(() => {
-    setExpandedGroups(new Set(sortedGroups.map(([k]) => k)));
-  }, [groupMode, filterStatus, voiceCards.length, sortedGroupKeys]);
-
-  const toggleGroup = (key: string) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
+  const toggleCards = (ids: string[]) => {
+    setSelectedIds((previous) => toggleSelection(previous, ids));
   };
-
-  const toggleSelect = (cardId: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(cardId)) next.delete(cardId); else next.add(cardId);
-      return next;
-    });
-  };
-
-  const toggleSelectAll = () => {
-    const pendingCards = filteredCards.filter((c) => !isGenerated(c));
-    if (pendingCards.every((c) => selectedIds.has(c.id))) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(pendingCards.map((c) => c.id)));
-    }
-  };
-
+  const pendingIds = filteredCards.filter((card) => !isGenerated(card)).map((card) => card.id);
   const selectedPendingCards = voiceCards.filter((c) => selectedIds.has(c.id) && !isGenerated(c));
   const configuredModels = batchConfig ? getConfiguredModels(batchConfig) : [];
   const effectiveBatchModel = batchModel || configuredModels[0] || batchConfig?.model.trim() || '';
@@ -256,15 +235,16 @@ export function VoiceDubbingPanel({
       voicePrompt: timbreForCard(card),
     }));
 
-    const unlisten = await listenBatchTtsProgress((progress) => {
-      setBatchProgress((prev) => {
-        const next = new Map(prev);
-        next.set(progress.voiceCardId, progress);
-        return next;
-      });
-    });
-
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listenBatchTtsProgress((progress) => {
+        setBatchProgress((prev) => {
+          const next = new Map(prev);
+          next.set(progress.voiceCardId, progress);
+          return next;
+        });
+      });
+
       const results = await generateBatchTts(projectPath, items, effectiveBatchModel, batchFormat);
       setBatchProgress((prev) => {
         const next = new Map(prev);
@@ -276,18 +256,26 @@ export function VoiceDubbingPanel({
       for (const result of results) {
         if (result.status !== 'done' || !result.assetName) continue;
         const card = cardById.get(result.voiceCardId);
-        if (card) await writeVoiceFlagToScenes(projectPath, card, result.assetName);
+        if (card) await writeVoiceFlagToScenes(projectPath, card, result.assetName, onSceneSaved);
       }
+      setSelectedIds((previous) => {
+        const next = new Set(previous);
+        for (const result of results) {
+          if (result.status === 'done' && result.assetName && cardById.has(result.voiceCardId)) {
+            next.delete(result.voiceCardId);
+          }
+        }
+        return next;
+      });
       onVoiceCardsChanged();
     } catch (e) {
       console.error('Batch TTS failed:', e);
       toast.error('批量生成配音失败', { description: describeError(e) });
     } finally {
-      unlisten();
+      unlisten?.();
       setBatchRunning(false);
-      setSelectedIds(new Set());
     }
-  }, [batchFormat, effectiveBatchModel, projectPath, voiceCards, selectedIds, onVoiceCardsChanged, isGenerated]);
+  }, [batchFormat, effectiveBatchModel, projectPath, voiceCards, selectedIds, onVoiceCardsChanged, onSceneSaved, isGenerated, timbreForCard]);
 
   // Single generate
   const handleSingleGenerate = useCallback(async (card: VoiceAssetCard) => {
@@ -317,7 +305,7 @@ export function VoiceDubbingPanel({
       });
       const results = await generateBatchTts(projectPath, items, modelToUse, 'mp3');
       const done = results.find((r) => r.voiceCardId === card.id && r.status === 'done');
-      if (done?.assetName) await writeVoiceFlagToScenes(projectPath, card, done.assetName);
+      if (done?.assetName) await writeVoiceFlagToScenes(projectPath, card, done.assetName, onSceneSaved);
       onVoiceCardsChanged();
     } catch (e) {
       console.error('Single TTS failed:', e);
@@ -327,7 +315,7 @@ export function VoiceDubbingPanel({
       setGeneratingId(null);
       setBatchProgress(new Map());
     }
-  }, [projectPath, onVoiceCardsChanged, timbreForCard]);
+  }, [projectPath, onVoiceCardsChanged, onSceneSaved, timbreForCard]);
 
   // Import file to fill voice card
   const handleImportFill = useCallback(async (card: VoiceAssetCard) => {
@@ -335,7 +323,7 @@ export function VoiceDubbingPanel({
     try {
       const selected = await openDialog({
         title: '选择音频文件',
-        filters: [{ name: '音频', extensions: ['mp3', 'wav', 'ogg', 'flac', 'aac', 'opus'] }],
+        filters: [{ name: '音频', extensions: AUDIO_EXTENSIONS }],
         multiple: false,
       });
       if (!selected) { setImportingId(null); return; }
@@ -344,14 +332,14 @@ export function VoiceDubbingPanel({
       const assetInfo = await importAsset(selected as string, projectPath, 'vocal');
       // Fill the voice card
       await fillVoiceCard(projectPath, card.id, assetInfo.name);
-      await writeVoiceFlagToScenes(projectPath, card, assetInfo.name);
+      await writeVoiceFlagToScenes(projectPath, card, assetInfo.name, onSceneSaved);
       onVoiceCardsChanged();
     } catch (e) {
       console.error('Import fill failed:', e);
     } finally {
       setImportingId(null);
     }
-  }, [projectPath, onVoiceCardsChanged]);
+  }, [projectPath, onVoiceCardsChanged, onSceneSaved]);
 
   // Delete voice card
   const handleDelete = useCallback(async (card: VoiceAssetCard) => {
@@ -378,48 +366,27 @@ export function VoiceDubbingPanel({
   return (
     <div className="flex h-full flex-col bg-surface-container-lowest">
       {confirmDialog}
-      {/* Toolbar */}
-      <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
-        <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-on-surface-variant">
-          配音清单
-        </span>
-        <div className="flex items-center gap-1 rounded border border-border bg-surface-container-low p-0.5">
-          {(['all', 'pending', 'done'] as FilterStatus[]).map((s) => (
-            <button
-              key={s}
-              onClick={() => setFilterStatus(s)}
-              className={`rounded-sm px-2 py-1 text-[10px] font-semibold transition-colors ${
-                filterStatus === s ? 'bg-secondary text-on-secondary' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {s === 'all' ? `全部 (${voiceCards.length})` : s === 'pending' ? `待配音 (${pendingCount})` : `已配音 (${doneCount})`}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-1 rounded border border-border bg-surface-container-low p-0.5">
-          {(['scene', 'character'] as GroupMode[]).map((m) => (
-            <button
-              key={m}
-              onClick={() => setGroupMode(m)}
-              className={`rounded-sm px-2 py-1 text-[10px] font-semibold transition-colors ${
-                groupMode === m ? 'bg-secondary text-on-secondary' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {m === 'scene' ? '按场景' : '按角色'}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1" />
-
+      <VoiceToolbar<FilterStatus>
+        title="配音清单"
+        filter={filterStatus}
+        onFilter={setFilterStatus}
+        mode={groupMode}
+        onMode={setGroupMode}
+        filters={[
+          { value: 'all', label: '全部', count: voiceCards.length },
+          { value: 'pending', label: '待配音', count: pendingCount },
+          { value: 'done', label: '已配音', count: doneCount },
+        ]}
+      >
         {/* Batch actions */}
         {filterStatus !== 'done' && (
           <>
             <button
-              onClick={toggleSelectAll}
+              disabled={!pendingIds.length}
+              onClick={() => toggleCards(pendingIds)}
               className="flex items-center gap-1 rounded-sm px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
             >
-              {filteredCards.filter((c) => !isGenerated(c)).every((c) => selectedIds.has(c.id))
+              {pendingIds.length > 0 && pendingIds.every((id) => selectedIds.has(id))
                 ? <CheckSquare className="h-3.5 w-3.5" />
                 : <Square className="h-3.5 w-3.5" />
               }
@@ -427,15 +394,15 @@ export function VoiceDubbingPanel({
             </button>
             <button
               onClick={openBatchGenerateDialog}
-              disabled={batchRunning || selectedIds.size === 0}
-              className="flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[11px] font-semibold text-on-primary hover:opacity-90 disabled:opacity-50 transition-opacity"
+              disabled={batchRunning || selectedPendingCards.length === 0}
+              className="flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
               {batchRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-              生成选中 ({selectedIds.size})
+              生成选中 ({selectedPendingCards.length})
             </button>
           </>
         )}
-      </div>
+      </VoiceToolbar>
 
       {/* Progress bar for batch */}
       {batchRunning && (
@@ -470,26 +437,17 @@ export function VoiceDubbingPanel({
         ) : (
           <div className="space-y-1 p-2">
             {sortedGroups.map(([groupKey, cards]) => {
-              const isExpanded = expandedGroups.has(groupKey);
-              const groupPending = cards.filter((c) => !isGenerated(c)).length;
-              const groupDone = cards.filter((c) => isGenerated(c)).length;
+              const pending = cards.filter((card) => !isGenerated(card)).map((card) => card.id);
               return (
-                <div key={groupKey}>
-                  {/* Group header */}
-                  <button
-                    onClick={() => toggleGroup(groupKey)}
-                    className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left hover:bg-surface-container-low transition-colors"
-                  >
-                    {isExpanded ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                    <span className="text-sm font-semibold">{groupKey}</span>
-                    <span className="font-mono text-[10px] text-muted-foreground">
-                      {cards.length} 条
-                      {groupPending > 0 && <span className="ml-1 text-tertiary">({groupPending} 待配音)</span>}
-                      {groupDone > 0 && <span className="ml-1 text-primary">({groupDone} 已配音)</span>}
-                    </span>
-                  </button>
-
-                  {isExpanded && (
+                <VoiceGroup
+                  key={`${groupMode}:${groupKey}`}
+                  name={groupKey}
+                  summary={`${cards.length} 条 · ${pending.length} 待配音 · ${cards.length - pending.length} 已配音`}
+                  ids={pending}
+                  selected={selectedIds}
+                  onToggle={toggleCards}
+                >
+                  {() => (
                     <div className="ml-4 space-y-1">
                       {cards.map((card) => {
                         const isSelected = selectedVoiceCard?.id === card.id;
@@ -511,7 +469,7 @@ export function VoiceDubbingPanel({
                             {/* Checkbox (only for pending) */}
                             {!isGenerated(card) && !isGenerating && (
                               <button
-                                onClick={(e) => { e.stopPropagation(); toggleSelect(card.id); }}
+                                onClick={(e) => { e.stopPropagation(); toggleCards([card.id]); }}
                                 className="shrink-0"
                               >
                                 {isChecked
@@ -594,7 +552,7 @@ export function VoiceDubbingPanel({
                       })}
                     </div>
                   )}
-                </div>
+                </VoiceGroup>
               );
             })}
           </div>
