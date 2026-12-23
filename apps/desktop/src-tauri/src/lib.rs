@@ -254,6 +254,7 @@ pub fn run() {
             ai::uploads::list_ai_uploads,
             ai::uploads::import_ai_upload,
             ai::uploads::read_ai_upload,
+            ai::uploads::search_ai_upload,
             ai::uploads::delete_ai_upload,
             // Matting (background removal)
             matting::commands::remove_background,

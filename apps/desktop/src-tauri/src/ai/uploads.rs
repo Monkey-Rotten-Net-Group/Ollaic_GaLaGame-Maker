@@ -7,14 +7,19 @@
 //! turning a reference into scene/asset changes still goes through the normal
 //! staged change-set approval path.
 
+mod pages;
+
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use unicode_casefold::UnicodeCaseFold;
 
 /// Largest single reference file accepted, in bytes.
-pub const MAX_UPLOAD_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_UPLOAD_BYTES: u64 = 20 * 1024 * 1024;
+pub const MAX_TOTAL_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 /// Largest number of reference files kept per project.
 pub const MAX_UPLOAD_COUNT: usize = 50;
 /// Text extensions readable as reference material.
@@ -27,6 +32,8 @@ const SUMMARY_CHARS: usize = 200;
 const DEFAULT_READ_LINES: usize = 200;
 const MAX_READ_LINES: usize = 800;
 const MAX_READ_CHARS: usize = 12_000;
+const MAX_MATCH_CHARS: usize = 800;
+const MAX_CONTEXT_CHARS: usize = 200;
 const MAX_STORED_STEM_CHARS: usize = 60;
 
 /// One stored reference file, as shown in the UI and to the agent.
@@ -150,7 +157,8 @@ fn read_index(project_path: &str) -> Result<UploadIndex, String> {
 fn write_index(project_path: &str, index: &UploadIndex) -> Result<(), String> {
     let path = checked_index_path(project_path, true)?;
     let source = serde_json::to_string_pretty(index).map_err(|e| e.to_string())?;
-    fs::write(path, source).map_err(|e| format!("写入参考文件索引失败: {e}"))
+    crate::json_store::write_crash_safe(&path, source.as_bytes())
+        .map_err(|e| format!("写入参考文件索引失败: {e}"))
 }
 
 fn format_size(bytes: u64) -> String {
@@ -220,21 +228,46 @@ fn sanitize_stored_name(id: &str, original: &str) -> String {
 }
 
 fn decode_text(bytes: &[u8], name: &str) -> Result<String, String> {
-    let text = String::from_utf8(bytes.to_vec()).map_err(|_| {
-        format!(
-            "「{name}」不是 UTF-8 文本（可能是二进制文件或其它编码）。请另存为 UTF-8 后重新上传。"
-        )
-    })?;
-    Ok(text.trim_start_matches('\u{feff}').replace("\r\n", "\n"))
+    let invalid = || format!("「{name}」编码无效，请另存为 UTF-8 文本后重新上传。");
+    let binary = || format!("「{name}」包含二进制数据，请上传纯文本文件。");
+    let text = if let Some(payload) = bytes.strip_prefix(b"\xef\xbb\xbf") {
+        std::borrow::Cow::Borrowed(std::str::from_utf8(payload).map_err(|_| invalid())?)
+    } else if let Ok(utf8) = std::str::from_utf8(bytes) {
+        std::borrow::Cow::Borrowed(utf8)
+    } else {
+        let (encoding, payload) = match bytes {
+            [0xff, 0xfe, rest @ ..] => (encoding_rs::UTF_16LE, rest),
+            [0xfe, 0xff, rest @ ..] => (encoding_rs::UTF_16BE, rest),
+            _ if bytes.contains(&0) => return Err(binary()),
+            _ => (encoding_rs::GB18030, bytes),
+        };
+        encoding
+            .decode_without_bom_handling_and_without_replacement(payload)
+            .ok_or_else(invalid)?
+    };
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n' | '\x0c'))
+    {
+        return Err(binary());
+    }
+    if text.contains('\r') {
+        Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Ok(text.into_owned())
+    }
 }
 
 fn summarize(text: &str) -> String {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() <= SUMMARY_CHARS {
-        return collapsed;
+    let mut chars = text
+        .split_whitespace()
+        .enumerate()
+        .flat_map(|(i, word)| (i > 0).then_some(' ').into_iter().chain(word.chars()));
+    let mut summary: String = chars.by_ref().take(SUMMARY_CHARS).collect();
+    if chars.next().is_some() {
+        summary.push('…');
     }
-    let head: String = collapsed.chars().take(SUMMARY_CHARS).collect();
-    format!("{head}…")
+    summary
 }
 
 fn unique_id(index: &UploadIndex) -> String {
@@ -265,7 +298,7 @@ fn stored_path(project_path: &str, upload: &AiUpload) -> Result<PathBuf, String>
     Ok(uploads_dir(project_path).join(&upload.stored_name))
 }
 
-fn checked_stored_file(project_path: &str, upload: &AiUpload) -> Result<(PathBuf, u64), String> {
+fn stored_metadata(project_path: &str, upload: &AiUpload) -> Result<(PathBuf, u64), String> {
     let root = canonical_uploads_dir(project_path, false)?;
     let path = stored_path(project_path, upload)?;
     let metadata = fs::symlink_metadata(&path)
@@ -282,45 +315,76 @@ fn checked_stored_file(project_path: &str, upload: &AiUpload) -> Result<(PathBuf
     if !canonical.starts_with(root) {
         return Err(format!("参考文件超出上传目录: {}", upload.name));
     }
-    if metadata.len() > MAX_UPLOAD_BYTES {
-        return Err(format!(
-            "「{}」当前大小为 {}，超过参考文件上限 {}。请删除后重新上传。",
-            upload.name,
-            format_size(metadata.len()),
-            format_size(MAX_UPLOAD_BYTES)
-        ));
-    }
     Ok((canonical, metadata.len()))
 }
 
-/// Drop index entries whose file disappeared (manual deletion, restore, sync).
-fn prune_missing(project_path: &str, index: &mut UploadIndex) -> bool {
-    let before = index.uploads.len();
-    index
-        .uploads
-        .retain(|upload| checked_stored_file(project_path, upload).is_ok());
-    index.uploads.len() != before
+fn checked_stored_file(project_path: &str, upload: &AiUpload) -> Result<(PathBuf, u64), String> {
+    let (path, size) = stored_metadata(project_path, upload)?;
+    if size > MAX_UPLOAD_BYTES {
+        return Err(format!(
+            "「{}」当前大小为 {}，超过参考文件上限 {}。请删除后重新上传。",
+            upload.name,
+            format_size(size),
+            format_size(MAX_UPLOAD_BYTES)
+        ));
+    }
+    Ok((path, size))
 }
 
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
-
-/// List the project's reference uploads, newest first.
-#[tauri::command]
-pub fn list_ai_uploads(project_path: String) -> Result<Vec<AiUpload>, String> {
-    let mut index = read_index(&project_path)?;
-    if prune_missing(&project_path, &mut index) {
-        write_index(&project_path, &index)?;
+// Older indexes recorded source bytes before transcoding and newline normalization.
+fn current_index_locked(project_path: &str) -> Result<UploadIndex, String> {
+    let index = read_index(project_path)?;
+    let previous_count = index.uploads.len();
+    let mut current = Vec::with_capacity(index.uploads.len());
+    for mut upload in index.uploads {
+        let path = stored_path(project_path, &upload)?;
+        if matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        upload.size = stored_metadata(project_path, &upload)?.1;
+        current.push(upload);
     }
-    let mut uploads = index.uploads;
+    let index = UploadIndex { uploads: current };
+    if index.uploads.len() != previous_count {
+        write_index(project_path, &index)?;
+    }
+    Ok(index)
+}
+
+#[tauri::command]
+pub async fn list_ai_uploads(project_path: String) -> Result<Vec<AiUpload>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_ai_uploads_blocking(project_path))
+        .await
+        .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn list_ai_uploads_blocking(project_path: String) -> Result<Vec<AiUpload>, String> {
+    let mut uploads = crate::project_lock::with_project_lock(Path::new(&project_path), || {
+        current_index_locked(&project_path)
+    })?
+    .uploads;
     uploads.sort_by(|a, b| b.imported_at.cmp(&a.imported_at));
     Ok(uploads)
 }
 
 /// Copy one local text file into the project's reference store.
 #[tauri::command]
-pub fn import_ai_upload(project_path: String, source_path: String) -> Result<AiUpload, String> {
+pub async fn import_ai_upload(
+    project_path: String,
+    source_path: String,
+) -> Result<AiUpload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        import_ai_upload_blocking(project_path, source_path)
+    })
+    .await
+    .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn import_ai_upload_blocking(
+    project_path: String,
+    source_path: String,
+) -> Result<AiUpload, String> {
     if !PathBuf::from(&project_path).join("game").is_dir() {
         return Err(format!("无效的项目目录：{project_path}"));
     }
@@ -349,174 +413,410 @@ pub fn import_ai_upload(project_path: String, source_path: String) -> Result<AiU
         return Err(format!("「{name}」是空文件，没有可参考的内容。"));
     }
 
-    let mut index = read_index(&project_path)?;
-    prune_missing(&project_path, &mut index);
-    if index.uploads.len() >= MAX_UPLOAD_COUNT {
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    fs::File::open(&source)
+        .and_then(|file| file.take(MAX_UPLOAD_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("读取文件失败 {source_path}: {e}"))?;
+    if bytes.len() as u64 > MAX_UPLOAD_BYTES {
         return Err(format!(
-            "参考文件数量已达上限（{MAX_UPLOAD_COUNT} 个）。请先删除不再需要的参考文件。"
+            "「{name}」过大，单个参考文件上限 {}。",
+            format_size(MAX_UPLOAD_BYTES)
+        ));
+    }
+    let text = decode_text(&bytes, &name)?;
+    let size = text.len() as u64;
+    if size == 0 {
+        return Err(format!("「{name}」是空文件，没有可参考的内容。"));
+    }
+    if size > MAX_UPLOAD_BYTES {
+        return Err(format!(
+            "「{name}」转为 UTF-8 后过大（{}），上限 {}。请拆分后上传。",
+            format_size(size),
+            format_size(MAX_UPLOAD_BYTES)
         ));
     }
 
-    let bytes = fs::read(&source).map_err(|e| format!("读取文件失败 {source_path}: {e}"))?;
-    let text = decode_text(&bytes, &name)?;
+    let char_count = text.chars().count();
+    let pages = pages::Index::build(&text);
+    let line_count = pages.lines;
+    let summary = summarize(&text);
+    // Serialize quota validation and publication, keeping decoding outside the lock.
+    crate::project_lock::with_project_lock(Path::new(&project_path), || {
+        let mut index = current_index_locked(&project_path)?;
+        if index.uploads.len() >= MAX_UPLOAD_COUNT {
+            return Err(format!(
+                "参考文件数量已达上限（{MAX_UPLOAD_COUNT} 个）。请先删除不再需要的参考文件。"
+            ));
+        }
+        let used = index
+            .uploads
+            .iter()
+            .fold(0u64, |sum, u| sum.saturating_add(u.size));
+        if used.saturating_add(size) > MAX_TOTAL_UPLOAD_BYTES {
+            return Err(format!(
+                "上传「{name}」将超出项目参考资料容量，已用 {} / {}。请先删除不再需要的参考文件。",
+                format_size(used),
+                format_size(MAX_TOTAL_UPLOAD_BYTES)
+            ));
+        }
 
-    let id = unique_id(&index);
-    let upload = AiUpload {
-        stored_name: sanitize_stored_name(&id, &name),
-        id,
-        name,
-        extension,
-        size: metadata.len(),
-        char_count: text.chars().count(),
-        line_count: text.lines().count().max(1),
-        summary: summarize(&text),
-        imported_at: now_millis().to_string(),
-    };
+        let id = unique_id(&index);
+        let upload = AiUpload {
+            stored_name: sanitize_stored_name(&id, &name),
+            id,
+            name,
+            extension,
+            size,
+            char_count,
+            line_count,
+            summary,
+            imported_at: now_millis().to_string(),
+        };
 
-    let root = canonical_uploads_dir(&project_path, true)?;
-    stored_path(&project_path, &upload)?;
-    let target = root.join(&upload.stored_name);
-    let mut target_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-        .map_err(|e| format!("创建参考文件失败 {}: {e}", target.display()))?;
-    target_file
-        .write_all(text.as_bytes())
-        .map_err(|e| format!("保存参考文件失败 {}: {e}", target.display()))?;
+        let root = canonical_uploads_dir(&project_path, true)?;
+        stored_path(&project_path, &upload)?;
+        let target = root.join(&upload.stored_name);
+        let mut target_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| format!("创建参考文件失败 {}: {e}", target.display()))?;
+        if let Err(e) = target_file
+            .write_all(text.as_bytes())
+            .and_then(|_| target_file.sync_all())
+        {
+            drop(target_file);
+            let _ = fs::remove_file(&target);
+            return Err(format!("保存参考文件失败 {}: {e}", target.display()));
+        }
+        index.uploads.push(upload.clone());
+        if let Err(e) = write_index(&project_path, &index) {
+            let _ = fs::remove_file(&target);
+            return Err(e);
+        }
+        drop(target_file);
+        pages::prime(&target, size, pages);
+        Ok(upload)
+    })
+}
 
-    index.uploads.push(upload.clone());
-    if let Err(e) = write_index(&project_path, &index) {
-        let _ = fs::remove_file(&target);
-        return Err(e);
+fn resolve_upload(project_path: &str, id: &str) -> Result<(AiUpload, PathBuf, u64), String> {
+    let mut index = read_index(project_path)?;
+    let position = index
+        .uploads
+        .iter()
+        .position(|upload| upload.id == id)
+        .or_else(|| index.uploads.iter().position(|upload| upload.name == id))
+        .ok_or_else(|| format!("找不到参考文件：{id}。请先在 AI 面板上传，或用列表中的 id。"))?;
+    let upload = index.uploads.swap_remove(position);
+    let (path, size) = checked_stored_file(project_path, &upload)?;
+    Ok((upload, path, size))
+}
+
+// Continue scanning after the result fills to validate the complete UTF-8
+// stream and report an exact line count even for manually edited files.
+fn scan_upload(
+    project_path: &str,
+    id: &str,
+    mut visit: impl FnMut(usize, &str),
+) -> Result<(AiUpload, usize), String> {
+    let (upload, path, size) = resolve_upload(project_path, id)?;
+    let file =
+        fs::File::open(&path).map_err(|e| format!("打开参考文件失败 {}: {e}", upload.name))?;
+    let mut reader = BufReader::new(file.take(size + 1));
+    let mut line = String::new();
+    let mut count = 0;
+    let mut bytes = 0;
+    loop {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("读取 UTF-8 参考文件失败 {}: {e}", upload.name))?;
+        if n == 0 {
+            break;
+        }
+        bytes += n as u64;
+        count += 1;
+        let text = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(&line);
+        visit(count, text);
     }
-    Ok(upload)
+    if bytes != size {
+        return Err(format!(
+            "「{}」在读取期间发生变化，请重试或重新上传。",
+            upload.name
+        ));
+    }
+    Ok((upload, count))
 }
 
 /// Read a page of one reference file's text. Self-truncates so an agent read
 /// can never blow up the context window.
 #[tauri::command]
-pub fn read_ai_upload(
+pub async fn read_ai_upload(
     project_path: String,
     id: String,
     from_line: Option<usize>,
     max_lines: Option<usize>,
     from_char: Option<usize>,
 ) -> Result<AiUploadContent, String> {
-    let index = read_index(&project_path)?;
-    let upload = index
-        .uploads
-        .iter()
-        .find(|upload| upload.id == id || upload.name == id)
-        .ok_or_else(|| format!("找不到参考文件：{id}。请先在 AI 面板上传，或用列表中的 id。"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        read_ai_upload_blocking(project_path, id, from_line, max_lines, from_char)
+    })
+    .await
+    .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
 
-    let (path, actual_size) = checked_stored_file(&project_path, upload)?;
-    let bytes = fs::read(&path).map_err(|e| {
-        format!(
-            "读取参考文件失败 {}: {e}。文件可能已被移动或删除，请重新上传。",
-            path.display()
-        )
-    })?;
-    if bytes.len() as u64 != actual_size || bytes.len() as u64 > MAX_UPLOAD_BYTES {
-        return Err(format!(
-            "「{}」在读取期间发生变化，请重试或重新上传。",
-            upload.name
-        ));
-    }
-    let text = decode_text(&bytes, &upload.name)?;
-    let lines: Vec<&str> = text.lines().collect();
-    let total_lines = lines.len();
-
+fn read_ai_upload_blocking(
+    project_path: String,
+    id: String,
+    from_line: Option<usize>,
+    max_lines: Option<usize>,
+    from_char: Option<usize>,
+) -> Result<AiUploadContent, String> {
     let start = from_line.unwrap_or(1).max(1);
     let start_char = from_char.unwrap_or(0);
     let limit = max_lines
         .unwrap_or(DEFAULT_READ_LINES)
         .clamp(1, MAX_READ_LINES);
-    if start > total_lines {
-        return Ok(AiUploadContent {
-            id: upload.id.clone(),
-            name: upload.name.clone(),
-            text: String::new(),
-            from_line: start,
-            to_line: total_lines,
-            total_lines,
-            truncated: false,
-            from_char: start_char,
-            next_line: None,
-            next_char: None,
-        });
-    }
-    let end = (start + limit - 1).min(total_lines);
-
     let mut body = String::new();
-    let mut used_chars = 0usize;
-    let mut emitted_line = false;
-    let mut last_line = start;
+    let mut available = MAX_READ_CHARS;
+    let mut last_line = 0;
     let mut next_cursor = None;
-    for (offset, line) in lines[start - 1..end].iter().enumerate() {
-        let line_number = start + offset;
-        let line_offset = if offset == 0 { start_char } else { 0 };
-        let line_chars: Vec<char> = line.chars().collect();
-        let line_offset = line_offset.min(line_chars.len());
-        let separator_chars = usize::from(emitted_line);
-        let available = MAX_READ_CHARS.saturating_sub(used_chars + separator_chars);
-        if available == 0 {
-            next_cursor = Some((line_number, line_offset));
-            break;
+    let (upload, path, size) = resolve_upload(&project_path, &id)?;
+    let total_lines = pages::visit_page(&path, size, start, start_char, |number, line, base| {
+        if number - start == limit || (number > start && available <= 1) {
+            next_cursor = Some((number, 0));
+            return false;
         }
-        if separator_chars == 1 {
+        if number > start {
             body.push('\n');
-            used_chars += 1;
+            available -= 1;
         }
-        let take = available.min(line_chars.len() - line_offset);
-        body.extend(line_chars[line_offset..line_offset + take].iter().copied());
-        used_chars += take;
-        emitted_line = true;
-        last_line = line_number;
-        if line_offset + take < line_chars.len() {
-            next_cursor = Some((line_number, line_offset + take));
-            break;
+        let offset = if number == start { start_char } else { 0 };
+        let mut chars = line.chars().skip(offset - base);
+        let budget = available;
+        for ch in chars.by_ref().take(available) {
+            body.push(ch);
+            available -= 1;
         }
-    }
-
-    if next_cursor.is_none() && end < total_lines {
-        next_cursor = Some((end + 1, 0));
-    }
+        if chars.next().is_some() {
+            next_cursor = Some((number, offset + budget));
+        }
+        last_line = number;
+        next_cursor.is_none()
+    })?;
 
     Ok(AiUploadContent {
-        id: upload.id.clone(),
-        name: upload.name.clone(),
+        id: upload.id,
+        name: upload.name,
         text: body,
         from_line: start,
-        to_line: last_line,
+        to_line: if start > total_lines {
+            total_lines
+        } else {
+            last_line
+        },
         total_lines,
-        truncated: next_cursor.is_some() || start > 1 || start_char > 0,
+        truncated: start <= total_lines && (next_cursor.is_some() || start > 1 || start_char > 0),
         from_char: start_char,
         next_line: next_cursor.map(|cursor| cursor.0),
         next_char: next_cursor.map(|cursor| cursor.1),
     })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUploadMatch {
+    line: usize,
+    from_char: usize,
+    text: String,
+    before: Vec<String>,
+    after: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUploadSearch {
+    id: String,
+    name: String,
+    matches: Vec<AiUploadMatch>,
+    total_lines: usize,
+    truncated: bool,
+}
+
+fn excerpt(line: &str, start: usize, limit: usize) -> (String, bool) {
+    let mut chars = line.chars().skip(start);
+    let text = chars.by_ref().take(limit).collect();
+    (text, start > 0 || chars.next().is_some())
+}
+
+// Case folding can expand one character into several. Map the byte position
+// back to the original line so long-line excerpts include the actual hit.
+fn match_offset(line: &str, query: &str) -> Option<usize> {
+    if line.is_ascii() {
+        return line.to_ascii_lowercase().find(query);
+    }
+    let position = line.case_fold().collect::<String>().find(query)?;
+    let mut bytes = 0;
+    line.chars().position(|ch| {
+        bytes += ch.case_fold().map(char::len_utf8).sum::<usize>();
+        bytes > position
+    })
+}
+
+#[tauri::command]
+pub async fn search_ai_upload(
+    project_path: String,
+    id: String,
+    query: String,
+    max_matches: Option<usize>,
+    context_lines: Option<usize>,
+) -> Result<AiUploadSearch, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        search_ai_upload_blocking(project_path, id, query, max_matches, context_lines)
+    })
+    .await
+    .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn search_ai_upload_blocking(
+    project_path: String,
+    id: String,
+    query: String,
+    max_matches: Option<usize>,
+    context_lines: Option<usize>,
+) -> Result<AiUploadSearch, String> {
+    if query.trim().is_empty()
+        || query.contains(['\r', '\n'])
+        || query.chars().count() > MAX_MATCH_CHARS
+    {
+        return Err(format!(
+            "请输入 1 至 {MAX_MATCH_CHARS} 个字符的单行搜索内容。"
+        ));
+    }
+    let margin = (MAX_MATCH_CHARS - query.chars().count()) / 2;
+    let query = query.case_fold().collect::<String>();
+    let limit = max_matches.unwrap_or(20).clamp(1, 50);
+    let context = context_lines.unwrap_or(1).min(3);
+    let mut previous: VecDeque<(String, bool)> = VecDeque::with_capacity(context);
+    let mut matches: Vec<AiUploadMatch> = Vec::new();
+    let mut truncated = false;
+    let mut more_hits = false;
+    let (upload, total_lines) = scan_upload(&project_path, &id, |line, text| {
+        if more_hits && matches.last().is_some_and(|hit| line - hit.line > context) {
+            return;
+        }
+        let surrounding = (context > 0).then(|| excerpt(text, 0, MAX_CONTEXT_CHARS));
+        if let Some((snippet, clipped)) = &surrounding {
+            for hit in matches
+                .iter_mut()
+                .rev()
+                .take_while(|hit| line - hit.line <= context)
+            {
+                hit.after.push(snippet.clone());
+                truncated |= clipped;
+            }
+        }
+        if let Some(offset) = match_offset(text, &query) {
+            if matches.len() == limit {
+                more_hits = true;
+            } else {
+                let from_char = offset
+                    .saturating_sub(margin)
+                    .min(text.chars().count().saturating_sub(MAX_MATCH_CHARS));
+                let (text, clipped) = excerpt(text, from_char, MAX_MATCH_CHARS);
+                truncated |= clipped;
+                let before = previous
+                    .iter()
+                    .map(|(snippet, clipped)| {
+                        truncated |= clipped;
+                        snippet.clone()
+                    })
+                    .collect();
+                matches.push(AiUploadMatch {
+                    line,
+                    from_char,
+                    text,
+                    before,
+                    after: Vec::new(),
+                });
+            }
+        }
+        if let Some(snippet) = surrounding {
+            if previous.len() == context {
+                previous.pop_front();
+            }
+            previous.push_back(snippet);
+        }
+    })?;
+
+    // Keep complete hits in file order. There are at most 50 bounded excerpts.
+    let mut remaining = MAX_READ_CHARS;
+    let keep = matches
+        .iter()
+        .take_while(|hit| {
+            let size = hit.text.chars().count()
+                + hit
+                    .before
+                    .iter()
+                    .chain(&hit.after)
+                    .map(|line| line.chars().count())
+                    .sum::<usize>();
+            if size > remaining {
+                return false;
+            }
+            remaining -= size;
+            true
+        })
+        .count();
+    truncated |= more_hits || keep < matches.len();
+    matches.truncate(keep);
+    Ok(AiUploadSearch {
+        id: upload.id,
+        name: upload.name,
+        matches,
+        total_lines,
+        truncated,
+    })
+}
+
 /// Remove one reference file and its index entry.
 #[tauri::command]
-pub fn delete_ai_upload(project_path: String, id: String) -> Result<(), String> {
-    let mut index = read_index(&project_path)?;
-    let position = index
-        .uploads
-        .iter()
-        .position(|upload| upload.id == id)
-        .ok_or_else(|| format!("找不到参考文件：{id}"))?;
-    let upload = index.uploads.remove(position);
-    let path = stored_path(&project_path, &upload)?;
-    if path.exists() {
-        fs::remove_file(&path).map_err(|e| format!("删除参考文件失败 {}: {e}", path.display()))?;
-    }
-    write_index(&project_path, &index)
+pub async fn delete_ai_upload(project_path: String, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || delete_ai_upload_blocking(project_path, id))
+        .await
+        .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn delete_ai_upload_blocking(project_path: String, id: String) -> Result<(), String> {
+    crate::project_lock::with_project_lock(Path::new(&project_path), || {
+        let mut index = read_index(&project_path)?;
+        let position = index
+            .uploads
+            .iter()
+            .position(|upload| upload.id == id)
+            .ok_or_else(|| format!("找不到参考文件：{id}"))?;
+        let upload = index.uploads.remove(position);
+        let path = stored_path(&project_path, &upload)?;
+        if path.exists() {
+            fs::remove_file(&path)
+                .map_err(|e| format!("删除参考文件失败 {}: {e}", path.display()))?;
+        }
+        write_index(&project_path, &index)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::{
+        delete_ai_upload_blocking as delete_ai_upload,
+        import_ai_upload_blocking as import_ai_upload, list_ai_uploads_blocking as list_ai_uploads,
+        read_ai_upload_blocking as read_ai_upload, search_ai_upload_blocking as search_ai_upload,
+    };
 
     struct TempProject(PathBuf);
 
@@ -541,6 +841,234 @@ mod tests {
     impl Drop for TempProject {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn normalizes_text_and_rejects_binary_or_malformed_encodings() {
+        for bytes in [
+            "中文\r\n行\r".as_bytes(),
+            "\u{feff}中文\r\n行\r".as_bytes(),
+            b"\xff\xfe\x2d\x4e\x87\x65\r\0\n\0\x4c\x88\r\0",
+            b"\xfe\xff\x4e\x2d\x65\x87\0\r\0\n\x88\x4c\0\r",
+            b"\xd6\xd0\xce\xc4\r\n\xd0\xd0\r",
+        ] {
+            assert_eq!(decode_text(bytes, "notes.txt").unwrap(), "中文\n行\n");
+        }
+        assert_eq!(
+            decode_text(b"\x90\x30\x81\x30", "notes.txt").unwrap(),
+            "\u{10000}"
+        );
+        for bytes in [
+            b"a\0b".as_slice(),
+            b"\xd6\xd0\0",
+            b"\xd6\xd0\x01",
+            b"\xff\xfe\0\xd8",
+            b"\xfe\xff\0",
+            b"\x81",
+            b"\xef\xbb\xbf\x80",
+        ] {
+            assert!(decode_text(bytes, "bad.txt").is_err());
+        }
+    }
+
+    #[test]
+    fn limits_normalized_bytes_and_accounts_for_actual_storage() {
+        let project = TempProject::new("quota");
+        let source = project.write_source(
+            "gbk.txt",
+            &b"\xd6\xd0".repeat(MAX_UPLOAD_BYTES as usize / 3 + 1),
+        );
+        assert!(import_ai_upload(project.path(), source)
+            .unwrap_err()
+            .contains("转为 UTF-8"));
+
+        for i in 0..5 {
+            let source = project.write_source(&format!("{i}.txt"), b"x");
+            let upload = import_ai_upload(project.path(), source).unwrap();
+            let file = fs::File::options()
+                .write(true)
+                .open(stored_path(&project.path(), &upload).unwrap())
+                .unwrap();
+            file.set_len(MAX_UPLOAD_BYTES - if i == 4 { 3 } else { 0 })
+                .unwrap();
+        }
+        let source = project.write_source("last.txt", b"\xef\xbb\xbfA\r\nB");
+        let upload = import_ai_upload(project.path(), source.clone()).unwrap();
+        assert_eq!(upload.size, 3);
+        let err = import_ai_upload(project.path(), source.clone()).unwrap_err();
+        assert!(
+            err.contains("100.0 MB / 100.0 MB") && err.contains("删除"),
+            "{err}"
+        );
+        delete_ai_upload(project.path(), upload.id).unwrap();
+        import_ai_upload(project.path(), source).unwrap();
+    }
+
+    #[test]
+    fn pages_by_unicode_character_and_counts_blank_and_remaining_lines() {
+        let project = TempProject::new("pages");
+        let body = format!(
+            "首\n{}\n\n{}",
+            "甲".repeat(MAX_READ_CHARS),
+            "末\n".repeat(900)
+        );
+        let source = project.write_source("pages.txt", body.as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        let page = |start, limit, offset| {
+            read_ai_upload(
+                project.path(),
+                upload.id.clone(),
+                Some(start),
+                Some(limit),
+                Some(offset),
+            )
+            .unwrap()
+        };
+        let first = page(0, 900, 0);
+        assert_eq!(first.text.chars().count(), MAX_READ_CHARS);
+        assert_eq!(
+            (first.next_line, first.next_char),
+            (Some(2), Some(MAX_READ_CHARS - 2))
+        );
+        assert_eq!(first.total_lines, 903);
+        let second = page(2, 900, MAX_READ_CHARS - 2);
+        assert!(second.text.starts_with("甲甲\n\n末"));
+        assert_eq!(
+            (second.to_line, second.next_line, second.next_char),
+            (801, Some(802), Some(0))
+        );
+        let past = page(usize::MAX, 1, 22);
+        assert_eq!(past.to_line, 903);
+        assert!(!past.truncated && past.text.is_empty());
+        assert_eq!(page(903, 0, 99).next_line, None);
+    }
+
+    #[test]
+    fn sparse_pages_resume_inside_utf8_lines_and_refresh_after_replacement() {
+        let project = TempProject::new("sparse");
+        let body = format!("{}{}\nlast", "a\n".repeat(40_000), "🌙甲".repeat(60_000));
+        let source = project.write_source("large.txt", body.as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        let page = |line, column| {
+            read_ai_upload(
+                project.path(),
+                upload.id.clone(),
+                Some(line),
+                None,
+                Some(column),
+            )
+            .unwrap()
+        };
+        let middle = page(40_001, 60_001);
+        assert_eq!(middle.total_lines, 40_002);
+        assert_eq!(middle.text, "甲🌙".repeat(MAX_READ_CHARS / 2));
+        assert_eq!(middle.next_char, Some(60_001 + MAX_READ_CHARS));
+        assert_eq!(page(40_001, 119_998).text, "🌙甲\nlast");
+        assert_eq!(page(40_002, 0).text, "last");
+        fs::write(stored_path(&project.path(), &upload).unwrap(), "new\nbody").unwrap();
+        let refreshed = page(2, 0);
+        assert_eq!(refreshed.total_lines, 2);
+        assert_eq!(refreshed.text, "body");
+    }
+
+    #[test]
+    fn unicode_search_preserves_original_character_offsets() {
+        let project = TempProject::new("fold");
+        let body = format!("{}ΟΣ Straße{}", "ß".repeat(1000), "界".repeat(1000));
+        let source = project.write_source("case.txt", body.as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        for query in ["οσ", "ος", "STRASSE"] {
+            let result =
+                search_ai_upload(project.path(), upload.id.clone(), query.into(), None, None)
+                    .unwrap();
+            assert_eq!(result.matches.len(), 1);
+            let hit = &result.matches[0];
+            assert!(hit.text.contains("ΟΣ Straße"));
+            assert_eq!(
+                hit.text,
+                body.chars()
+                    .skip(hit.from_char)
+                    .take(MAX_MATCH_CHARS)
+                    .collect::<String>()
+            );
+        }
+    }
+
+    #[test]
+    fn searches_literal_text_with_overlapping_context_and_exact_line_counts() {
+        let project = TempProject::new("search");
+        let source = project.write_source("story.txt", "a\n甲Ab.*\nab.*乙\n\nabxy\n".as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        let search = |limit, context| {
+            search_ai_upload(
+                project.path(),
+                upload.id.clone(),
+                "AB.*".into(),
+                limit,
+                context,
+            )
+            .unwrap()
+        };
+        let result = serde_json::to_value(search(None, None)).unwrap();
+        assert_eq!(result["totalLines"], 5);
+        assert_eq!(result["truncated"], false);
+        assert_eq!(
+            result["matches"],
+            serde_json::json!([
+                {"line":2,"fromChar":0,"text":"甲Ab.*","before":["a"],"after":["ab.*乙"]},
+                {"line":3,"fromChar":0,"text":"ab.*乙","before":["甲Ab.*"],"after":[""]}
+            ])
+        );
+        let limited = search(Some(0), Some(10));
+        assert!(limited.truncated);
+        assert_eq!(limited.matches.len(), 1);
+        assert_eq!(limited.matches[0].after, ["ab.*乙", "", "abxy"]);
+        assert!(search_ai_upload(project.path(), upload.id, " ".into(), None, None).is_err());
+    }
+
+    #[test]
+    fn bounds_search_results_and_retains_hits_inside_long_lines() {
+        let project = TempProject::new("limits");
+        let body = format!("{}NEEDLE{}\n", "界".repeat(1000), "a".repeat(500)).repeat(60);
+        let source = project.write_source("big.txt", body.as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        let result = search_ai_upload(
+            project.path(),
+            upload.id,
+            "needle".into(),
+            Some(100),
+            Some(0),
+        )
+        .unwrap();
+        assert_eq!(result.total_lines, 60);
+        assert!(result.truncated);
+        assert_eq!(result.matches.len(), MAX_READ_CHARS / MAX_MATCH_CHARS);
+        assert!(result.matches.iter().all(|hit| hit.text.contains("NEEDLE")
+            && hit.text.chars().count() == MAX_MATCH_CHARS
+            && hit.before.is_empty()
+            && hit.after.is_empty()));
+        let short = format!("{}NEEDLE", "字".repeat(600));
+        let source = project.write_source("short.txt", short.as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        let result =
+            search_ai_upload(project.path(), upload.id, "needle".into(), None, None).unwrap();
+        assert!(!result.truncated);
+        assert_eq!(result.matches[0].text, short);
+
+        let source = project.write_source("many.txt", &b"x\n".repeat(60));
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        for (requested, expected) in [(None, 20), (Some(100), 50)] {
+            let result = search_ai_upload(
+                project.path(),
+                upload.id.clone(),
+                "x".into(),
+                requested,
+                None,
+            )
+            .unwrap();
+            assert_eq!(result.matches.len(), expected);
+            assert!(result.truncated);
         }
     }
 
@@ -590,7 +1118,7 @@ mod tests {
         let err = import_ai_upload(project.path(), big).unwrap_err();
         assert!(err.contains("过大"), "{err}");
 
-        let binary = project.write_source("bad.txt", &[0xff, 0xfe, 0x00, 0x01]);
+        let binary = project.write_source("bad.txt", &[0xff, 0xfe, 0x00]);
         let err = import_ai_upload(project.path(), binary).unwrap_err();
         assert!(err.contains("UTF-8"), "{err}");
 
@@ -618,6 +1146,7 @@ mod tests {
 
         fs::remove_file(stored_path(&project.path(), &upload).unwrap()).unwrap();
         assert!(list_ai_uploads(project.path()).unwrap().is_empty());
+        assert!(read_index(&project.path()).unwrap().uploads.is_empty());
     }
 
     #[test]
@@ -655,6 +1184,9 @@ mod tests {
         )
         .unwrap();
 
+        let err = search_ai_upload(project.path(), upload.id.clone(), "x".into(), None, None)
+            .unwrap_err();
+        assert!(err.contains("超过参考文件上限"), "{err}");
         let error = read_ai_upload(project.path(), upload.id, None, None, None).unwrap_err();
         assert!(error.contains("超过参考文件上限"), "{error}");
     }

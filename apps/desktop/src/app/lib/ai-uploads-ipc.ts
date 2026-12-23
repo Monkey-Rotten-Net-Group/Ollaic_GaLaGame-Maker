@@ -33,12 +33,26 @@ export interface AiUploadContent {
 
 /** Text extensions the backend accepts. Mirrors `ai::uploads::SUPPORTED_EXTENSIONS`. */
 export const AI_UPLOAD_EXTENSIONS = [
-  'txt', 'md', 'markdown', 'json', 'csv', 'tsv', 'yaml', 'yml', 'xml', 'html', 'htm', 'log',
-  'srt', 'ini', 'toml',
+  'txt',
+  'md',
+  'markdown',
+  'json',
+  'csv',
+  'tsv',
+  'yaml',
+  'yml',
+  'xml',
+  'html',
+  'htm',
+  'log',
+  'srt',
+  'ini',
+  'toml',
 ];
 
 /** Largest single reference file accepted, in bytes. */
-export const AI_UPLOAD_MAX_BYTES = 2 * 1024 * 1024;
+export const AI_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+export const AI_UPLOAD_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
 export async function listAiUploads(projectPath: string): Promise<AiUpload[]> {
   return invoke<AiUpload[]>('list_ai_uploads', { projectPath });
@@ -62,6 +76,81 @@ export async function readAiUpload(
     maxLines: maxLines ?? null,
     fromChar: fromChar ?? null,
   });
+}
+
+export interface AiUploadMatch {
+  line: number;
+  fromChar: number;
+  text: string;
+  before: string[];
+  after: string[];
+}
+
+export interface AiUploadSearch {
+  id: string;
+  name: string;
+  matches: AiUploadMatch[];
+  totalLines: number;
+  truncated: boolean;
+}
+
+function isContext(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.length <= 3 && value.every((line) => typeof line === 'string')
+  );
+}
+
+function isMatch(value: unknown): value is AiUploadMatch {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'line' in value &&
+    typeof value.line === 'number' &&
+    Number.isSafeInteger(value.line) &&
+    value.line > 0 &&
+    'fromChar' in value &&
+    typeof value.fromChar === 'number' &&
+    Number.isSafeInteger(value.fromChar) &&
+    value.fromChar >= 0 &&
+    'text' in value &&
+    typeof value.text === 'string' &&
+    'before' in value &&
+    isContext(value.before) &&
+    'after' in value &&
+    isContext(value.after)
+  );
+}
+
+export async function searchAiUpload(
+  projectPath: string,
+  id: string,
+  query: string,
+  maxMatches?: number,
+  contextLines?: number,
+): Promise<AiUploadSearch> {
+  const result = await invoke<Partial<AiUploadSearch> | null>('search_ai_upload', {
+    projectPath,
+    id,
+    query,
+    maxMatches: maxMatches ?? null,
+    contextLines: contextLines ?? null,
+  });
+  if (
+    !result ||
+    typeof result.id !== 'string' ||
+    typeof result.name !== 'string' ||
+    typeof result.totalLines !== 'number' ||
+    !Number.isSafeInteger(result.totalLines) ||
+    result.totalLines < 0 ||
+    typeof result.truncated !== 'boolean' ||
+    !Array.isArray(result.matches) ||
+    result.matches.length > 50 ||
+    !result.matches.every(isMatch)
+  ) {
+    throw new Error('参考资料搜索结果格式错误。');
+  }
+  const { id: fileId, name, matches, totalLines, truncated } = result;
+  return { id: fileId, name, matches, totalLines, truncated };
 }
 
 export async function deleteAiUpload(projectPath: string, id: string): Promise<void> {
@@ -92,12 +181,15 @@ export function buildUploadContext(
   const attached = uploads.filter((upload) => attachedSet.has(upload.id));
   if (attached.length === 0) return '';
 
-  const lines = attached.slice(0, limit).map((upload) =>
-    `- ${upload.name}（id: ${upload.id}，${upload.lineCount} 行，${formatUploadSize(upload.size)}）：${upload.summary || '（空摘要）'}`,
-  );
+  const lines = attached
+    .slice(0, limit)
+    .map(
+      (upload) =>
+        `- ${upload.name}（id: ${upload.id}，${upload.lineCount} 行，${formatUploadSize(upload.size)}）：${upload.summary || '（空摘要）'}`,
+    );
   const omitted = attached.length - Math.min(attached.length, limit);
   return [
-    '【本条消息附带的参考资料】以下文件由作者随这条消息附加，仅供参考，不是项目脚本。需要具体内容时用 read_reference_file 按 id 读取；不要凭摘要臆测细节。',
+    '【本条消息附带的参考资料】以下文件由作者随这条消息附加，仅供参考，不是项目脚本。大文件先用 search_reference_file 搜索关键词定位行号，再用 read_reference_file 按 id 和行号读取正文；不要凭摘要臆测细节。',
     '只有这里列出的文件可用。若其内容与用户的请求无关，就当作没有参考资料，直接基于项目内容作答，不要强行把它们的内容写进剧情。',
     ...lines,
     ...(omitted > 0 ? [`另有 ${omitted} 个附件未列出，可用 list_reference_files 查看。`] : []),

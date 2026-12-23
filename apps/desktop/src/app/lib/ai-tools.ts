@@ -15,7 +15,7 @@
  */
 
 import type { ToolDef } from './ai-ipc';
-import { listAiUploads, readAiUpload } from './ai-uploads-ipc';
+import { listAiUploads, readAiUpload, searchAiUpload } from './ai-uploads-ipc';
 import { assetMetadataEntry, loadAssetMetadata } from './asset-metadata';
 import { listAllAssets, listAssets, type AssetInfo, type AssetMetadata } from './assets-ipc';
 import { getCharacter, listCharacterNames, listCharacters } from './character-ipc';
@@ -121,6 +121,27 @@ function asFigurePosition(value: unknown): 'left' | 'center' | 'right' | undefin
 function requireProject(ctx: ToolContext): string {
   if (!ctx.projectPath) throw new Error('当前没有打开的项目，无法读取项目数据。');
   return ctx.projectPath;
+}
+
+async function resolveAttachment(ctx: ToolContext, input: unknown, tool: string) {
+  const projectPath = requireProject(ctx);
+  const id = asString(input);
+  if (!id) throw new Error(`${tool} 需要参考文件 id。可先调用 list_reference_files 获取。`);
+  // Resolve against the attached set only. A stored-but-unattached file is
+  // out of scope for this turn and must not be readable by id or by name.
+  const attached = ctx.attachedUploadIds ?? [];
+  if (attached.length === 0) {
+    throw new Error('用户本轮没有附加任何参考资料，没有可读取的文件。请直接基于项目内容作答。');
+  }
+  const uploads = (await listAiUploads(projectPath)).filter((upload) =>
+    attached.includes(upload.id),
+  );
+  const match = uploads.find((upload) => upload.id === id || upload.name === id);
+  if (!match) {
+    const names = uploads.map((upload) => `${upload.name}（id: ${upload.id}）`).join('、');
+    throw new Error(`「${id}」不在本条消息附加的参考资料中。本轮可读取：${names || '无'}。`);
+  }
+  return { projectPath, id: match.id };
 }
 
 function numberScript(content: string, fromLine = 1, maxLines = SCENE_READ_MAX_LINES): {
@@ -682,7 +703,7 @@ const readTools: AgentTool[] = [
   {
     name: 'list_reference_files',
     description:
-      '列出用户在本条消息中附加的参考资料（设定稿、大纲、对白草稿等），返回 id、文件名、行数与摘要。只能看到本轮附加的文件；用户没有附加时返回空列表，说明本轮没有可参考的资料。这些是参考材料，不是项目脚本；需要正文时再用 read_reference_file 按 id 读取。',
+      '列出用户在本条消息中附加的参考资料（设定稿、大纲、对白草稿等），返回 id、文件名、行数与摘要。只能看到本轮附加的文件；用户没有附加时返回空列表，说明本轮没有可参考的资料。这些是参考材料，不是项目脚本；大文件先用 search_reference_file 定位行号，再用 read_reference_file 按 id 读取。',
     kind: 'read',
     schema: { type: 'object', properties: {}, required: [] },
     run: async (_args, ctx) => {
@@ -705,9 +726,38 @@ const readTools: AgentTool[] = [
     },
   },
   {
+    name: 'search_reference_file',
+    description:
+      '在本条消息附加的参考资料中搜索不区分大小写的纯文本，每行最多一条结果。返回行号、匹配行片段、起始字符偏移及前后文。大文件先搜索，再用 read_reference_file 按行号和偏移读取。',
+    kind: 'read',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '参考文件 id 或完整文件名' },
+        query: { type: 'string', description: '单行关键词，最多 800 个字符，不支持正则表达式' },
+        maxMatches: { type: 'integer', description: '最多匹配行数，默认 20，范围 1 至 50' },
+        contextLines: { type: 'integer', description: '前后各显示的行数，默认 1，范围 0 至 3' },
+      },
+      required: ['id', 'query'],
+    },
+    run: async (args, ctx) => {
+      const { projectPath, id } = await resolveAttachment(ctx, args.id, 'search_reference_file');
+      if (typeof args.query !== 'string' || !args.query.trim()) {
+        throw new Error('请输入搜索关键词。');
+      }
+      return searchAiUpload(
+        projectPath,
+        id,
+        args.query,
+        Math.min(50, Math.max(1, asInt(args.maxMatches) ?? 20)),
+        Math.min(3, Math.max(0, asInt(args.contextLines) ?? 1)),
+      );
+    },
+  },
+  {
     name: 'read_reference_file',
     description:
-      '读取本条消息附加的某个参考资料的正文，可用 fromLine/maxLines 分页；超长单行可用返回的 nextLine/nextChar 游标继续读取。返回内容自动截断以控制上下文长度。只能读取用户本轮附加的文件。参考资料只用于理解作者意图，不要当作可直接写入的脚本；要落到项目里必须再调用写入工具生成预览。',
+      '大文件先用 search_reference_file 定位行号。读取本条消息附加的参考资料正文，可用 fromLine/maxLines 分页；超长单行可用返回的 nextLine/nextChar 游标继续读取。返回内容自动截断以控制上下文长度。只能读取用户本轮附加的文件。参考资料只用于理解作者意图，不要当作可直接写入的脚本；要落到项目里必须再调用写入工具生成预览。',
     kind: 'read',
     schema: {
       type: 'object',
@@ -720,24 +770,10 @@ const readTools: AgentTool[] = [
       required: ['id'],
     },
     run: async (args, ctx) => {
-      const projectPath = requireProject(ctx);
-      const id = asString(args.id);
-      if (!id) throw new Error('read_reference_file 需要参考文件 id。可先调用 list_reference_files 获取。');
-      // Resolve against the attached set only. A stored-but-unattached file is
-      // out of scope for this turn and must not be readable by id or by name.
-      const attached = ctx.attachedUploadIds ?? [];
-      if (attached.length === 0) {
-        throw new Error('用户本轮没有附加任何参考资料，没有可读取的文件。请直接基于项目内容作答。');
-      }
-      const uploads = (await listAiUploads(projectPath)).filter((upload) => attached.includes(upload.id));
-      const match = uploads.find((upload) => upload.id === id || upload.name === id);
-      if (!match) {
-        const names = uploads.map((upload) => `${upload.name}（id: ${upload.id}）`).join('、');
-        throw new Error(`「${id}」不在本条消息附加的参考资料中。本轮可读取：${names || '无'}。`);
-      }
+      const { projectPath, id } = await resolveAttachment(ctx, args.id, 'read_reference_file');
       return readAiUpload(
         projectPath,
-        match.id,
+        id,
         asInt(args.fromLine) ?? 1,
         asInt(args.maxLines) ?? REFERENCE_READ_MAX_LINES,
         asInt(args.fromChar) ?? 0,
