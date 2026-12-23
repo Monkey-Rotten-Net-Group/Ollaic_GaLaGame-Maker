@@ -208,10 +208,10 @@ impl Backend {
                 crate::webgal::project::read_project_memory(self.project.clone())?,
             )
             .map_err(|e| e.to_string()),
-            "list_ai_uploads" => {
-                serde_json::to_value(crate::ai::uploads::list_ai_uploads(self.project.clone())?)
-                    .map_err(|e| e.to_string())
-            }
+            "list_ai_uploads" => serde_json::to_value(
+                crate::ai::uploads::list_ai_uploads(self.project.clone()).await?,
+            )
+            .map_err(|e| e.to_string()),
             "get_ai_provider_capability" => {
                 let cfg = if self.live {
                     config::load_config()
