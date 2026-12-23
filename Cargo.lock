@@ -3041,6 +3041,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.21.0",
  "tower-http 0.5.2",
+ "unicode-casefold",
  "ureq",
  "urlencoding",
  "zip",
@@ -5826,6 +5827,12 @@ name = "unicase"
 version = "2.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142"
+
+[[package]]
+name = "unicode-casefold"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7f66b1c8f8caa2ab31dc6d3f35386f16efdab89668f93411e565ac368908e8f"
 
 [[package]]
 name = "unicode-ident"

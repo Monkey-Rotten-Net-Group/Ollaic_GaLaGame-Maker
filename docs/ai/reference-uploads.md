@@ -25,8 +25,9 @@ older entries that recorded source sizes. Index metadata does not count toward t
 Supported extensions are `txt`, `md`, `markdown`, `json`, `csv`, `tsv`, `yaml`, `yml`,
 `xml`, `html`, `htm`, `log`, `srt`, `ini` and `toml`. Import media through the asset library.
 
-Import first tries strict UTF-8 and strips its BOM. A UTF-16 LE or BE BOM selects the
-corresponding decoder. Other non-UTF-8 input is tried as GB18030, which also supports GBK
+A UTF-8 or UTF-16 LE/BE BOM selects the corresponding strict decoder. Malformed
+BOM-marked input is rejected. For unmarked text, import tries strict UTF-8 first and
+then GB18030, which also supports GBK
 and GB2312. Malformed sequences, NUL characters, binary control characters and empty files
 are rejected. If decoding fails, save the source as UTF-8 and retry. Import writes UTF-8
 with CRLF and lone CR converted to LF. The original file stays unchanged.
@@ -52,7 +53,7 @@ Changes to playable content still require a staged preview and approval.
 1. `list_reference_files` lists attached IDs, names, line and character counts, and summaries.
    With no attachments it returns an empty list without querying storage.
 2. For a large file, call `search_reference_file` with `id` and `query` first. Search uses a
-   case-insensitive literal substring on each line. A query must be a nonblank single line
+   literal substring on each line using Unicode case folding. A query must be a nonblank single line
    of up to 800 characters. `maxMatches` defaults to 20 and is clamped to 1–50.
    `contextLines` defaults to 1 and is clamped to 0–3 on each side.
 3. Pass a hit’s `line` and `fromChar` to `read_reference_file` as `fromLine` and `fromChar`.
@@ -71,8 +72,11 @@ to 1–800. Each page contains at most 12,000 characters, including line separat
 have `truncated: true` because it started partway through the file. A null cursor means
 there is no more text. Reads past EOF return an empty page.
 
-Both commands stream the checked UTF-8 file line by line and scan to EOF for an accurate
-`totalLines`. Memory use depends on the longest line and bounded result size. Providers
+Reference commands run on blocking workers. Search scans to EOF for an accurate
+`totalLines`. Import builds a sparse in-memory index of line and character positions
+at approximately 64 KiB intervals. Reads seek to a nearby checkpoint and read a bounded
+window. The cache holds offsets for up to 50 files. A cache miss, size change or changed
+modification time requires one full read to rebuild the index. Providers
 without tool support receive inline excerpts of attached files, sharing an 8,000-character
 target with a minimum budget of 500 characters per attachment.
 

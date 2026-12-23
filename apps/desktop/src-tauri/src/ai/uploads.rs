@@ -7,12 +7,15 @@
 //! turning a reference into scene/asset changes still goes through the normal
 //! staged change-set approval path.
 
+mod pages;
+
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use unicode_casefold::UnicodeCaseFold;
 
 /// Largest single reference file accepted, in bytes.
 pub const MAX_UPLOAD_BYTES: u64 = 20 * 1024 * 1024;
@@ -227,8 +230,10 @@ fn sanitize_stored_name(id: &str, original: &str) -> String {
 fn decode_text(bytes: &[u8], name: &str) -> Result<String, String> {
     let invalid = || format!("「{name}」编码无效，请另存为 UTF-8 文本后重新上传。");
     let binary = || format!("「{name}」包含二进制数据，请上传纯文本文件。");
-    let text = if let Ok(utf8) = std::str::from_utf8(bytes) {
-        std::borrow::Cow::Borrowed(utf8.trim_start_matches('\u{feff}'))
+    let text = if let Some(payload) = bytes.strip_prefix(b"\xef\xbb\xbf") {
+        std::borrow::Cow::Borrowed(std::str::from_utf8(payload).map_err(|_| invalid())?)
+    } else if let Ok(utf8) = std::str::from_utf8(bytes) {
+        std::borrow::Cow::Borrowed(utf8)
     } else {
         let (encoding, payload) = match bytes {
             [0xff, 0xfe, rest @ ..] => (encoding_rs::UTF_16LE, rest),
@@ -348,7 +353,13 @@ fn current_index_locked(project_path: &str) -> Result<UploadIndex, String> {
 }
 
 #[tauri::command]
-pub fn list_ai_uploads(project_path: String) -> Result<Vec<AiUpload>, String> {
+pub async fn list_ai_uploads(project_path: String) -> Result<Vec<AiUpload>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_ai_uploads_blocking(project_path))
+        .await
+        .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn list_ai_uploads_blocking(project_path: String) -> Result<Vec<AiUpload>, String> {
     let mut uploads = crate::project_lock::with_project_lock(Path::new(&project_path), || {
         current_index_locked(&project_path)
     })?
@@ -359,7 +370,21 @@ pub fn list_ai_uploads(project_path: String) -> Result<Vec<AiUpload>, String> {
 
 /// Copy one local text file into the project's reference store.
 #[tauri::command]
-pub fn import_ai_upload(project_path: String, source_path: String) -> Result<AiUpload, String> {
+pub async fn import_ai_upload(
+    project_path: String,
+    source_path: String,
+) -> Result<AiUpload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        import_ai_upload_blocking(project_path, source_path)
+    })
+    .await
+    .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn import_ai_upload_blocking(
+    project_path: String,
+    source_path: String,
+) -> Result<AiUpload, String> {
     if !PathBuf::from(&project_path).join("game").is_dir() {
         return Err(format!("无效的项目目录：{project_path}"));
     }
@@ -412,7 +437,8 @@ pub fn import_ai_upload(project_path: String, source_path: String) -> Result<AiU
     }
 
     let char_count = text.chars().count();
-    let line_count = text.lines().count();
+    let pages = pages::Index::build(&text);
+    let line_count = pages.lines;
     let summary = summarize(&text);
     // Serialize quota validation and publication, keeping decoding outside the lock.
     crate::project_lock::with_project_lock(Path::new(&project_path), || {
@@ -468,17 +494,13 @@ pub fn import_ai_upload(project_path: String, source_path: String) -> Result<AiU
             let _ = fs::remove_file(&target);
             return Err(e);
         }
+        drop(target_file);
+        pages::prime(&target, size, pages);
         Ok(upload)
     })
 }
 
-// Continue scanning after the result fills to validate the complete UTF-8
-// stream and report an exact line count even for manually edited files.
-fn scan_upload(
-    project_path: &str,
-    id: &str,
-    mut visit: impl FnMut(usize, &str),
-) -> Result<(AiUpload, usize), String> {
+fn resolve_upload(project_path: &str, id: &str) -> Result<(AiUpload, PathBuf, u64), String> {
     let mut index = read_index(project_path)?;
     let position = index
         .uploads
@@ -488,6 +510,17 @@ fn scan_upload(
         .ok_or_else(|| format!("找不到参考文件：{id}。请先在 AI 面板上传，或用列表中的 id。"))?;
     let upload = index.uploads.swap_remove(position);
     let (path, size) = checked_stored_file(project_path, &upload)?;
+    Ok((upload, path, size))
+}
+
+// Continue scanning after the result fills to validate the complete UTF-8
+// stream and report an exact line count even for manually edited files.
+fn scan_upload(
+    project_path: &str,
+    id: &str,
+    mut visit: impl FnMut(usize, &str),
+) -> Result<(AiUpload, usize), String> {
+    let (upload, path, size) = resolve_upload(project_path, id)?;
     let file =
         fs::File::open(&path).map_err(|e| format!("打开参考文件失败 {}: {e}", upload.name))?;
     let mut reader = BufReader::new(file.take(size + 1));
@@ -522,7 +555,21 @@ fn scan_upload(
 /// Read a page of one reference file's text. Self-truncates so an agent read
 /// can never blow up the context window.
 #[tauri::command]
-pub fn read_ai_upload(
+pub async fn read_ai_upload(
+    project_path: String,
+    id: String,
+    from_line: Option<usize>,
+    max_lines: Option<usize>,
+    from_char: Option<usize>,
+) -> Result<AiUploadContent, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_ai_upload_blocking(project_path, id, from_line, max_lines, from_char)
+    })
+    .await
+    .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn read_ai_upload_blocking(
     project_path: String,
     id: String,
     from_line: Option<usize>,
@@ -538,20 +585,18 @@ pub fn read_ai_upload(
     let mut available = MAX_READ_CHARS;
     let mut last_line = 0;
     let mut next_cursor = None;
-    let (upload, total_lines) = scan_upload(&project_path, &id, |number, line| {
-        if number < start || next_cursor.is_some() {
-            return;
-        }
+    let (upload, path, size) = resolve_upload(&project_path, &id)?;
+    let total_lines = pages::visit_page(&path, size, start, start_char, |number, line, base| {
         if number - start == limit || (number > start && available <= 1) {
             next_cursor = Some((number, 0));
-            return;
+            return false;
         }
         if number > start {
             body.push('\n');
             available -= 1;
         }
         let offset = if number == start { start_char } else { 0 };
-        let mut chars = line.chars().skip(offset);
+        let mut chars = line.chars().skip(offset - base);
         let budget = available;
         for ch in chars.by_ref().take(available) {
             body.push(ch);
@@ -561,6 +606,7 @@ pub fn read_ai_upload(
             next_cursor = Some((number, offset + budget));
         }
         last_line = number;
+        next_cursor.is_none()
     })?;
 
     Ok(AiUploadContent {
@@ -607,22 +653,36 @@ fn excerpt(line: &str, start: usize, limit: usize) -> (String, bool) {
     (text, start > 0 || chars.next().is_some())
 }
 
-// Lowercasing can expand one character into several. Map the byte position
+// Case folding can expand one character into several. Map the byte position
 // back to the original line so long-line excerpts include the actual hit.
 fn match_offset(line: &str, query: &str) -> Option<usize> {
-    let position = line.to_lowercase().find(query)?;
     if line.is_ascii() {
-        return Some(position);
+        return line.to_ascii_lowercase().find(query);
     }
+    let position = line.case_fold().collect::<String>().find(query)?;
     let mut bytes = 0;
     line.chars().position(|ch| {
-        bytes += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        bytes += ch.case_fold().map(char::len_utf8).sum::<usize>();
         bytes > position
     })
 }
 
 #[tauri::command]
-pub fn search_ai_upload(
+pub async fn search_ai_upload(
+    project_path: String,
+    id: String,
+    query: String,
+    max_matches: Option<usize>,
+    context_lines: Option<usize>,
+) -> Result<AiUploadSearch, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        search_ai_upload_blocking(project_path, id, query, max_matches, context_lines)
+    })
+    .await
+    .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn search_ai_upload_blocking(
     project_path: String,
     id: String,
     query: String,
@@ -638,7 +698,7 @@ pub fn search_ai_upload(
         ));
     }
     let margin = (MAX_MATCH_CHARS - query.chars().count()) / 2;
-    let query = query.to_lowercase();
+    let query = query.case_fold().collect::<String>();
     let limit = max_matches.unwrap_or(20).clamp(1, 50);
     let context = context_lines.unwrap_or(1).min(3);
     let mut previous: VecDeque<(String, bool)> = VecDeque::with_capacity(context);
@@ -725,7 +785,13 @@ pub fn search_ai_upload(
 
 /// Remove one reference file and its index entry.
 #[tauri::command]
-pub fn delete_ai_upload(project_path: String, id: String) -> Result<(), String> {
+pub async fn delete_ai_upload(project_path: String, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || delete_ai_upload_blocking(project_path, id))
+        .await
+        .map_err(|error| format!("参考资料后台任务失败：{error}"))?
+}
+
+fn delete_ai_upload_blocking(project_path: String, id: String) -> Result<(), String> {
     crate::project_lock::with_project_lock(Path::new(&project_path), || {
         let mut index = read_index(&project_path)?;
         let position = index
@@ -746,6 +812,11 @@ pub fn delete_ai_upload(project_path: String, id: String) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::{
+        delete_ai_upload_blocking as delete_ai_upload,
+        import_ai_upload_blocking as import_ai_upload, list_ai_uploads_blocking as list_ai_uploads,
+        read_ai_upload_blocking as read_ai_upload, search_ai_upload_blocking as search_ai_upload,
+    };
 
     struct TempProject(PathBuf);
 
@@ -795,6 +866,7 @@ mod tests {
             b"\xff\xfe\0\xd8",
             b"\xfe\xff\0",
             b"\x81",
+            b"\xef\xbb\xbf\x80",
         ] {
             assert!(decode_text(bytes, "bad.txt").is_err());
         }
@@ -870,6 +942,57 @@ mod tests {
         assert_eq!(past.to_line, 903);
         assert!(!past.truncated && past.text.is_empty());
         assert_eq!(page(903, 0, 99).next_line, None);
+    }
+
+    #[test]
+    fn sparse_pages_resume_inside_utf8_lines_and_refresh_after_replacement() {
+        let project = TempProject::new("sparse");
+        let body = format!("{}{}\nlast", "a\n".repeat(40_000), "🌙甲".repeat(60_000));
+        let source = project.write_source("large.txt", body.as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        let page = |line, column| {
+            read_ai_upload(
+                project.path(),
+                upload.id.clone(),
+                Some(line),
+                None,
+                Some(column),
+            )
+            .unwrap()
+        };
+        let middle = page(40_001, 60_001);
+        assert_eq!(middle.total_lines, 40_002);
+        assert_eq!(middle.text, "甲🌙".repeat(MAX_READ_CHARS / 2));
+        assert_eq!(middle.next_char, Some(60_001 + MAX_READ_CHARS));
+        assert_eq!(page(40_001, 119_998).text, "🌙甲\nlast");
+        assert_eq!(page(40_002, 0).text, "last");
+        fs::write(stored_path(&project.path(), &upload).unwrap(), "new\nbody").unwrap();
+        let refreshed = page(2, 0);
+        assert_eq!(refreshed.total_lines, 2);
+        assert_eq!(refreshed.text, "body");
+    }
+
+    #[test]
+    fn unicode_search_preserves_original_character_offsets() {
+        let project = TempProject::new("fold");
+        let body = format!("{}ΟΣ Straße{}", "ß".repeat(1000), "界".repeat(1000));
+        let source = project.write_source("case.txt", body.as_bytes());
+        let upload = import_ai_upload(project.path(), source).unwrap();
+        for query in ["οσ", "ος", "STRASSE"] {
+            let result =
+                search_ai_upload(project.path(), upload.id.clone(), query.into(), None, None)
+                    .unwrap();
+            assert_eq!(result.matches.len(), 1);
+            let hit = &result.matches[0];
+            assert!(hit.text.contains("ΟΣ Straße"));
+            assert_eq!(
+                hit.text,
+                body.chars()
+                    .skip(hit.from_char)
+                    .take(MAX_MATCH_CHARS)
+                    .collect::<String>()
+            );
+        }
     }
 
     #[test]
