@@ -1,3 +1,4 @@
+import { buildVoiceCards } from '../lib/audio-scenes';
 import { AudioAssetGroups } from './AudioAssetGroups';
 import { AUDIO_EXTENSIONS, isAudioExt } from '../lib/audio-assets';
 import { useAudioScenes } from '../hooks/useAudioScenes';
@@ -168,38 +169,6 @@ function sceneCardTargetFilename(card: SceneAssetCard): string {
   return `${targetStem.replace(/\.(png|jpe?g|webp)$/i, '')}.png`;
 }
 
-function hashText(value: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function safeStem(value: string): string {
-  return value
-    .trim()
-    .replace(/\s+/g, '_')
-    .replace(/[\\/:*?"<>|#%&{}$!'@+`=]/g, '')
-    .slice(0, 32)
-    || 'voice';
-}
-
-function voiceCardId(character: string, text: string, emotion: string): string {
-  return hashText(`${character}\n${text}\n${emotion || '默认'}`);
-}
-
-function voiceTargetStem(character: string, sceneStem: string, lineNumber: number): string {
-  return `v_${safeStem(character || 'narrator')}_${safeStem(sceneStem)}_${lineNumber}`;
-}
-
-// Old naming scheme (`v_角色_<台词哈希>`); kept only to detect never-customized
-// stems so we can migrate them to the readable scene+line form.
-function legacyVoiceTargetStem(character: string, text: string): string {
-  return `v_${safeStem(character || 'narrator')}_${hashText(text).slice(0, 8)}`;
-}
-
 function normalizeVoiceFilename(value: string): string {
   const trimmed = value.trim();
   const withExtension = isAudioExt(trimmed.slice(trimmed.lastIndexOf('.'))) ? trimmed : `${trimmed}.wav`;
@@ -312,13 +281,13 @@ export function AssetManager() {
   const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
   const [assetUsages, setAssetUsages] = useState<AssetUsage[]>([]);
   const [metadata, setMetadata] = useState<AssetMetadata>(() => emptyAssetMetadata());
+  const [metadataPath, setMetadataPath] = useState('');
   const metadataRef = useRef<AssetMetadata>(emptyAssetMetadata());
   const [referenceUploading, setReferenceUploading] = useState(false);
   const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
   const [editingSceneCard, setEditingSceneCard] = useState<SceneAssetCard | null>(null);
   const [selectedSceneCard, setSelectedSceneCard] = useState<SceneAssetCard | null>(null);
   const [selectedCgCard, setSelectedCgCard] = useState<SceneAssetCard | null>(null);
-  const [voiceCards, setVoiceCards] = useState<VoiceAssetCard[]>([]);
   const [selectedVoiceCard, setSelectedVoiceCard] = useState<VoiceAssetCard | null>(null);
   const [aiAssetPrompt, setAiAssetPrompt] = useState('');
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
@@ -386,45 +355,46 @@ export function AssetManager() {
   }, [searchParams]);
 
   // Load assets on mount and tab change
-  const loadAssetsForTab = useCallback(async (tab: TabId, path: string, musicSubtab: MusicCategory) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const cats = tab === 'music'
-        ? [musicSubtab === 'dubbing' ? 'vocal' : musicSubtab]
-        : tabToCategories(tab);
-      const results = await Promise.all(cats.map(c => listAssets(path, c)));
-      const all = results.flat();
-      setAssets(all);
-    } catch (e) {
-      setError(String(e));
-      setAssets([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  // Load all assets for counts and "all folders" view
+  const allAssetsRequest = useRef(0);
   const loadAllAssets = useCallback(async (path: string) => {
+    const request = ++allAssetsRequest.current;
     try {
       const all = await listAllAssets(path);
-      setAllAssets(all);
+      if (request === allAssetsRequest.current) setAllAssets(all);
     } catch {
-      // Non-fatal
+      // Counts can remain visible if refreshing the project inventory fails.
     }
   }, []);
 
   useEffect(() => {
     if (!projectPath) return;
-    loadAssetsForTab(activeTab, projectPath, musicCategory);
-    loadAllAssets(projectPath);
-    // 切换到场景 Tab 时重新加载 metadata，以便看到脚本流中新建的场景卡片
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const categories = activeTab === 'music'
+      ? [musicCategory === 'dubbing' ? 'vocal' : musicCategory]
+      : tabToCategories(activeTab);
+    Promise.all(categories.map((category) => listAssets(projectPath, category)))
+      .then((results) => {
+        if (!cancelled) setAssets(results.flat());
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setError(String(error));
+        setAssets([]);
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    void loadAllAssets(projectPath);
     if (activeTab === 'scene') {
       loadAssetMetadata(projectPath, projectId)
-        .then(applyMetadata)
-        .catch((e) => setError(String(e)));
+        .then((next) => { if (!cancelled) applyMetadata(next); })
+        .catch((error) => { if (!cancelled) setError(String(error)); });
     }
-  }, [projectPath, activeTab, musicCategory, loadAssetsForTab, loadAllAssets, applyMetadata, projectId]);
+    return () => {
+      cancelled = true;
+      allAssetsRequest.current += 1;
+    };
+  }, [projectPath, activeTab, musicCategory, loadAllAssets, applyMetadata, projectId]);
 
   useEffect(() => {
     if (!projectPath) return;
@@ -444,9 +414,12 @@ export function AssetManager() {
   useEffect(() => {
     if (!projectPath) return;
     let cancelled = false;
+    setMetadataPath('');
     loadAssetMetadata(projectPath, projectId)
       .then((next) => {
-        if (!cancelled) applyMetadata(next);
+        if (cancelled) return;
+        applyMetadata(next);
+        setMetadataPath(projectPath);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -457,105 +430,28 @@ export function AssetManager() {
   const audioCategory = activeTab === 'music' ? musicCategory : activeTab === 'dubbing' ? 'dubbing' : null;
   const currentView = audioCategory === 'vocal' ? vocalView : viewMode;
   const changeView = audioCategory === 'vocal' ? setVocalView : setViewMode;
-  const audioScenes = useAudioScenes(projectPath, audioCategory, audioRevision, setError);
+  const { scenes: audioScenes, updateScene } = useAudioScenes(projectPath, !!audioCategory, audioRevision, setError);
+  const needsVoiceCards = audioCategory === 'vocal' || audioCategory === 'dubbing';
+  const { cards: voiceCards, additions } = useMemo(
+    () => buildVoiceCards(needsVoiceCards && metadataPath === projectPath ? audioScenes : [], {
+      voiceCards: metadata.voiceCards,
+      deletedVoiceCards: metadata.deletedVoiceCards,
+    }, vocalAssetNames),
+    [audioScenes, metadata.voiceCards, metadata.deletedVoiceCards, vocalAssetNames, metadataPath, projectPath, needsVoiceCards],
+  );
 
   useEffect(() => {
-    if (!projectPath || !audioCategory || audioCategory === 'bgm' || !audioScenes.length) {
-      setVoiceCards([]);
-      return;
-    }
+    if (!projectPath || audioCategory !== 'dubbing' || !Object.keys(additions).length) return;
+    const current = metadataRef.current;
+    const next = { ...current, voiceCards: { ...current.voiceCards, ...additions } };
     let cancelled = false;
-    (async () => {
-      try {
-        const cardMap = new Map<string, VoiceAssetCard>();
-        let metadataChanged = false;
-        const nextMetadata: AssetMetadata = {
-          ...metadataRef.current,
-          voiceCards: { ...(metadataRef.current.voiceCards ?? {}) },
-        };
-        for (const { sceneName, nodes } of audioScenes) {
-          nodes.forEach((node: WebGalNode, index: number) => {
-            if (node.type !== 'dialogue') return;
-            const text = node.content.trim();
-            if (!text) return;
-            const character = (node.character ?? '').trim();
-            const storedCards = nextMetadata.voiceCards ?? {};
-            const legacyId = hashText(`${character}\n${text}`);
-            const legacyStored = storedCards[legacyId];
-            const emotion = legacyStored?.emotion || '默认';
-            const id = voiceCardId(character, text, emotion);
-            if ((nextMetadata.deletedVoiceCards ?? []).includes(id)) return;
-            const stored = storedCards[id] ?? legacyStored;
-            const sceneStem = sceneName.replace(/\.txt$/i, '');
-            const freshStem = voiceTargetStem(character, sceneStem, index + 1);
-            // Use the readable scene+line stem for new cards, and migrate any
-            // still using the auto-generated hash stem; keep manually edited ones.
-            const isAutoStem =
-              !stored?.targetStem
-              || stored.targetStem === legacyVoiceTargetStem(character, text);
-            const targetStem = isAutoStem ? freshStem : stored.targetStem;
-            const linkedVoice = stored?.voiceAsset ?? node.voice ?? null;
-            const voiceAsset = linkedVoice && vocalAssetNames.has(linkedVoice) ? linkedVoice : null;
-            const existing = cardMap.get(id);
-            const usage: AssetUsage = {
-              sceneFile: sceneName,
-              lineNumber: index + 1,
-              lineContent: `${character ? `${character}:` : ':'}${text};`,
-              command: 'voice',
-            };
-            if (existing) {
-              existing.usages = [...(existing.usages ?? []), usage];
-              if (!existing.voiceAsset && voiceAsset) existing.voiceAsset = voiceAsset;
-              return;
-            }
-            const card: VoiceAssetCard = {
-              id,
-              character,
-              text,
-              emotion: stored?.emotion || emotion,
-              voiceAsset,
-              targetStem,
-              prompt: stored?.prompt || '',
-              usages: [usage],
-            };
-            cardMap.set(id, card);
-
-            const storedCard = nextMetadata.voiceCards[id];
-            if (
-              !storedCard
-              || storedCard.character !== card.character
-              || storedCard.text !== card.text
-              || storedCard.emotion !== card.emotion
-              || storedCard.targetStem !== card.targetStem
-              || (storedCard.prompt ?? '') !== card.prompt
-            ) {
-              nextMetadata.voiceCards[id] = {
-                id: card.id,
-                character: card.character,
-                text: card.text,
-                emotion: card.emotion,
-                voiceAsset: stored?.voiceAsset ?? null,
-                targetStem: card.targetStem,
-                prompt: card.prompt,
-              };
-              metadataChanged = true;
-            }
-          });
-        }
-        if (metadataChanged && audioCategory === 'dubbing') {
-          await saveAssetMetadata(projectPath, nextMetadata);
-          if (!cancelled) applyMetadata(nextMetadata);
-        }
-        if (!cancelled) setVoiceCards(Array.from(cardMap.values()));
-      } catch (e) {
-        if (!cancelled) {
-          setVoiceCards([]);
-          setError(String(e));
-        }
-      }
-    })();
+    saveAssetMetadata(projectPath, next).then(() => {
+      if (!cancelled && metadataRef.current === current) applyMetadata(next);
+    }).catch((error) => {
+      if (!cancelled) setError(String(error));
+    });
     return () => { cancelled = true; };
-  }, [audioCategory, audioScenes, applyMetadata, projectPath, metadata.voiceCards, metadata.deletedVoiceCards, vocalAssetNames]);
+  }, [additions, applyMetadata, audioCategory, projectPath]);
 
   const { voices, effects, audioReferences } = useMemo(() => {
     const voices = new Set<string>();
@@ -1104,11 +1000,9 @@ export function AssetManager() {
     const currentMetadata = metadataRef.current;
     const normalizedCard = {
       ...card,
-      id: voiceCardId(card.character, card.text, card.emotion || '默认'),
       emotion: card.emotion || '默认',
     };
     const nextVoiceCards = { ...(currentMetadata.voiceCards ?? {}) };
-    if (normalizedCard.id !== card.id) delete nextVoiceCards[card.id];
     nextVoiceCards[normalizedCard.id] = {
       id: normalizedCard.id,
       character: normalizedCard.character,
@@ -1124,7 +1018,6 @@ export function AssetManager() {
       deletedVoiceCards: (currentMetadata.deletedVoiceCards ?? []).filter((id) => id !== normalizedCard.id && id !== card.id),
     });
     setSelectedVoiceCard(normalizedCard);
-    setVoiceCards((current) => current.map((item) => item.id === card.id ? normalizedCard : item));
   }, [persistMetadata]);
 
   const handleDeleteSceneCard = useCallback(async (card: SceneAssetCard) => {
@@ -1177,7 +1070,8 @@ export function AssetManager() {
       ? nodes.map((node, nodeIndex) => nodeIndex === index ? { ...node, content: assetName, asset: assetName } : node)
       : [nextNode, ...nodes];
     await saveScene(scenePath, nextNodes);
-  }, [projectPath]);
+    updateScene(sceneFile, nextNodes);
+  }, [projectPath, updateScene]);
 
   const handleNewSceneCard = useCallback(() => {
     const index = Object.keys(metadataRef.current.sceneCards ?? {}).length + 1;
@@ -1422,6 +1316,7 @@ export function AssetManager() {
               <div className="flex-1 min-h-0 overflow-auto">
                 <VoiceDubbingPanel
                   projectPath={projectPath}
+                  onSceneSaved={updateScene}
                   voiceCards={voiceCards}
                   vocalAssetNames={vocalAssetNames}
                   selectedVoiceCard={selectedVoiceCard}
@@ -1757,6 +1652,7 @@ export function AssetManager() {
               ) : activeTab === 'music' && musicCategory === 'dubbing' ? (
                 <VoiceDubbingPanel
                   projectPath={projectPath}
+                  onSceneSaved={updateScene}
                   voiceCards={voiceCards}
                   vocalAssetNames={vocalAssetNames}
                   selectedVoiceCard={selectedVoiceCard}
@@ -1784,6 +1680,7 @@ export function AssetManager() {
                   effects={effects}
                   references={audioReferences}
                   searching={!!searchQuery}
+                  allFiles={assets}
                   files={filteredAssets}
                   scenes={audioScenes}
                   cards={voiceCards}

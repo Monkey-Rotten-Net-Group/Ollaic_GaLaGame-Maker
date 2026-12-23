@@ -1,3 +1,4 @@
+import type { WebGalNode } from '../lib/webgal-types';
 import { VoiceToolbar } from './VoiceToolbar';
 import { VoiceGroup } from './VoiceGroup';
 import { toggleSelection } from '../lib/voice-groups';
@@ -32,6 +33,7 @@ interface Props {
   selectedVoiceCard: VoiceAssetCard | null;
   onSelectVoiceCard: (card: VoiceAssetCard | null) => void;
   onVoiceCardsChanged: () => void;
+  onSceneSaved?: (name: string, nodes: WebGalNode[]) => void;
 }
 
 type FilterStatus = 'all' | 'pending' | 'done';
@@ -64,6 +66,7 @@ async function writeVoiceFlagToScenes(
   projectPath: string,
   card: VoiceAssetCard,
   voiceFile: string,
+  onSaved?: (name: string, nodes: WebGalNode[]) => void,
 ): Promise<boolean> {
   const byScene = new Map<string, AssetUsage[]>();
   for (const usage of card.usages ?? []) {
@@ -84,7 +87,8 @@ async function writeVoiceFlagToScenes(
       for (const usage of usages) {
         const idx = (usage.lineNumber ?? 0) - 1;
         const node = nodes[idx];
-        if (!node || node.type !== 'dialogue') continue;
+        if (!node || (node.type !== 'dialogue' && node.type !== 'narrator')) continue;
+        if ((node.character ?? '').trim() !== card.character.trim()) continue;
         if ((node.content ?? '').trim() !== (card.text ?? '').trim()) continue;
         if (node.voice === voiceFile) continue;
         nodes[idx] = { ...node, voice: voiceFile };
@@ -92,6 +96,7 @@ async function writeVoiceFlagToScenes(
       }
       if (changed) {
         await saveScene(scenePath, nodes);
+        onSaved?.(sceneFile, nodes);
         wroteAny = true;
       }
     } catch (e) {
@@ -108,6 +113,7 @@ export function VoiceDubbingPanel({
   selectedVoiceCard,
   onSelectVoiceCard,
   onVoiceCardsChanged,
+  onSceneSaved,
 }: Props) {
   const [characters, setCharacters] = useState<Character[]>([]);
   const { confirm: confirmAction, confirmDialog } = useConfirmDialog();
@@ -129,11 +135,6 @@ export function VoiceDubbingPanel({
     (card: VoiceAssetCard) => !!card.voiceAsset && (!vocalAssetNames || vocalAssetNames.has(card.voiceAsset)),
     [vocalAssetNames],
   );
-
-  // Reload metadata on mount so voice cards are fresh (e.g. after scene save)
-  useEffect(() => {
-    onVoiceCardsChanged();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 加载角色，用于按角色名查音色（CosyVoice 等需要固定音色 ID）。
   useEffect(() => {
@@ -234,15 +235,16 @@ export function VoiceDubbingPanel({
       voicePrompt: timbreForCard(card),
     }));
 
-    const unlisten = await listenBatchTtsProgress((progress) => {
-      setBatchProgress((prev) => {
-        const next = new Map(prev);
-        next.set(progress.voiceCardId, progress);
-        return next;
-      });
-    });
-
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listenBatchTtsProgress((progress) => {
+        setBatchProgress((prev) => {
+          const next = new Map(prev);
+          next.set(progress.voiceCardId, progress);
+          return next;
+        });
+      });
+
       const results = await generateBatchTts(projectPath, items, effectiveBatchModel, batchFormat);
       setBatchProgress((prev) => {
         const next = new Map(prev);
@@ -254,18 +256,26 @@ export function VoiceDubbingPanel({
       for (const result of results) {
         if (result.status !== 'done' || !result.assetName) continue;
         const card = cardById.get(result.voiceCardId);
-        if (card) await writeVoiceFlagToScenes(projectPath, card, result.assetName);
+        if (card) await writeVoiceFlagToScenes(projectPath, card, result.assetName, onSceneSaved);
       }
+      setSelectedIds((previous) => {
+        const next = new Set(previous);
+        for (const result of results) {
+          if (result.status === 'done' && result.assetName && cardById.has(result.voiceCardId)) {
+            next.delete(result.voiceCardId);
+          }
+        }
+        return next;
+      });
       onVoiceCardsChanged();
     } catch (e) {
       console.error('Batch TTS failed:', e);
       toast.error('批量生成配音失败', { description: describeError(e) });
     } finally {
-      unlisten();
+      unlisten?.();
       setBatchRunning(false);
-      setSelectedIds(new Set());
     }
-  }, [batchFormat, effectiveBatchModel, projectPath, voiceCards, selectedIds, onVoiceCardsChanged, isGenerated, timbreForCard]);
+  }, [batchFormat, effectiveBatchModel, projectPath, voiceCards, selectedIds, onVoiceCardsChanged, onSceneSaved, isGenerated, timbreForCard]);
 
   // Single generate
   const handleSingleGenerate = useCallback(async (card: VoiceAssetCard) => {
@@ -295,7 +305,7 @@ export function VoiceDubbingPanel({
       });
       const results = await generateBatchTts(projectPath, items, modelToUse, 'mp3');
       const done = results.find((r) => r.voiceCardId === card.id && r.status === 'done');
-      if (done?.assetName) await writeVoiceFlagToScenes(projectPath, card, done.assetName);
+      if (done?.assetName) await writeVoiceFlagToScenes(projectPath, card, done.assetName, onSceneSaved);
       onVoiceCardsChanged();
     } catch (e) {
       console.error('Single TTS failed:', e);
@@ -305,7 +315,7 @@ export function VoiceDubbingPanel({
       setGeneratingId(null);
       setBatchProgress(new Map());
     }
-  }, [projectPath, onVoiceCardsChanged, timbreForCard]);
+  }, [projectPath, onVoiceCardsChanged, onSceneSaved, timbreForCard]);
 
   // Import file to fill voice card
   const handleImportFill = useCallback(async (card: VoiceAssetCard) => {
@@ -322,14 +332,14 @@ export function VoiceDubbingPanel({
       const assetInfo = await importAsset(selected as string, projectPath, 'vocal');
       // Fill the voice card
       await fillVoiceCard(projectPath, card.id, assetInfo.name);
-      await writeVoiceFlagToScenes(projectPath, card, assetInfo.name);
+      await writeVoiceFlagToScenes(projectPath, card, assetInfo.name, onSceneSaved);
       onVoiceCardsChanged();
     } catch (e) {
       console.error('Import fill failed:', e);
     } finally {
       setImportingId(null);
     }
-  }, [projectPath, onVoiceCardsChanged]);
+  }, [projectPath, onVoiceCardsChanged, onSceneSaved]);
 
   // Delete voice card
   const handleDelete = useCallback(async (card: VoiceAssetCard) => {

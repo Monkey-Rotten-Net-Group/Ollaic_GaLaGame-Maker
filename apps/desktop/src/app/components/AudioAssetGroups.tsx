@@ -2,7 +2,7 @@ import { CheckSquare, Copy, Music, Square } from 'lucide-react';
 import { VoiceToolbar } from './VoiceToolbar';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { AssetInfo, VoiceAssetCard } from '../lib/assets-ipc';
-import type { WebGalNode } from '../lib/webgal-types';
+import type { AudioScene } from '../lib/audio-scenes';
 import { groupVocalAssets, toggleSelection } from '../lib/voice-groups';
 import { toast } from '../lib/toast';
 import { VoiceGroup } from './VoiceGroup';
@@ -14,6 +14,7 @@ export function AudioAssetGroups({
   references,
   searching,
   files,
+  allFiles,
   scenes,
   cards,
   children,
@@ -24,7 +25,8 @@ export function AudioAssetGroups({
   references: { filename: string; exists: boolean }[];
   searching: boolean;
   files: AssetInfo[];
-  scenes: { sceneName: string; nodes: WebGalNode[] }[];
+  allFiles: AssetInfo[];
+  scenes: AudioScene[];
   cards: VoiceAssetCard[];
   children: (items: AssetInfo[], checkbox: (file: AssetInfo) => ReactNode) => ReactNode;
 }) {
@@ -36,13 +38,20 @@ export function AudioAssetGroups({
     const names = filter === '语音' ? voices : effects;
     return files.filter((file) => names.has(file.name));
   }, [filter, files, voices, effects]);
-  const groups = useMemo(
-    () => (vocal ? groupVocalAssets(visible, scenes, cards, mode) : []),
-    [visible, scenes, cards, mode, vocal],
+  const indexedGroups = useMemo(
+    () => (vocal ? groupVocalAssets(allFiles, scenes, cards, mode) : []),
+    [allFiles, scenes, cards, mode, vocal],
   );
+  const groups = useMemo(() => {
+    const matches = new Set(visible.map((file) => file.path));
+    return indexedGroups.flatMap(([name, items]) => {
+      const matched = items.filter((file) => matches.has(file.path));
+      return matched.length ? [[name, matched] as const] : [];
+    });
+  }, [visible, indexedGroups]);
   if (!vocal) return children(files, () => null);
   const toggle = (ids: string[]) => setSelected((previous) => toggleSelection(previous, ids));
-  const names = visible.filter((file) => selected.has(file.path)).map((file) => file.name);
+  const names = allFiles.filter((file) => selected.has(file.path)).map((file) => file.name);
   async function copyNames() {
     try {
       await navigator.clipboard.writeText(names.join('\n'));
@@ -91,13 +100,22 @@ export function AudioAssetGroups({
           onClick={() => toggle(visible.map((file) => file.path))}
           className="flex items-center gap-1 rounded-sm px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
         >
-          {names.length > 0 && names.length === visible.length ? (
+          {visible.length > 0 && visible.every((file) => selected.has(file.path)) ? (
             <CheckSquare className="size-3.5" />
           ) : (
             <Square className="size-3.5" />
           )}
           全选当前
         </button>
+        {names.length > 0 && (
+          <button
+            type="button"
+            className="text-[11px] text-muted-foreground hover:text-foreground"
+            onClick={() => setSelected(new Set())}
+          >
+            清空选择
+          </button>
+        )}
         <button
           type="button"
           disabled={!names.length}

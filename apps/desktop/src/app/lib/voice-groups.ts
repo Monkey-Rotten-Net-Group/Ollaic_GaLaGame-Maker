@@ -13,7 +13,10 @@ export function toggleSelection(previous: Set<string>, ids: string[]) {
 
 export function groupVocalAssets(
   files: AssetInfo[],
-  scenes: { sceneName: string; nodes: WebGalNode[] }[],
+  scenes: {
+    sceneName: string;
+    nodes: Pick<WebGalNode, 'type' | 'content' | 'asset' | 'voice' | 'character'>[];
+  }[],
   cards: VoiceAssetCard[],
   mode: 'scene' | 'character',
 ) {

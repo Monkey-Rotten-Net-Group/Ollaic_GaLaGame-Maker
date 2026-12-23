@@ -71,7 +71,7 @@ export function extractSceneBackgroundAssets(nodes: WebGalNode[]): string[] {
 }
 
 /** Collect all distinct BGM filenames referenced by bgm nodes. */
-export function extractSceneBgmAssets(nodes: WebGalNode[]): string[] {
+export function extractSceneBgmAssets(nodes: Pick<WebGalNode, 'type' | 'asset' | 'content'>[]): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
   for (const node of nodes) {

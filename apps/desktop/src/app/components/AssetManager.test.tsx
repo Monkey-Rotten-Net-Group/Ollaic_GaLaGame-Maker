@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -162,6 +162,31 @@ describe('AssetManager inspector AI generation entry', () => {
     }
   });
 
+  it('ignores late BGM results after switching to vocal files', async () => {
+    const user = userEvent.setup();
+    let finish: (files: AssetInfo[]) => void = () => {
+      throw new Error('Request not started');
+    };
+    const slow = new Promise<AssetInfo[]>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(listAssets).mockImplementation(async (_, category) => {
+      if (category === 'bgm') return slow;
+      if (category === 'vocal') return [{ ...bgmAsset, category: 'vocal', name: 'current.mp3' }];
+      return [];
+    });
+    renderManager();
+    await user.click(await screen.findByRole('button', { name: /^音频/ }));
+    await user.click(screen.getByRole('button', { name: '语音 / 音效' }));
+    await user.click(await screen.findByRole('button', { name: /未关联场景/ }));
+    await act(async () => {
+      finish([bgmAsset]);
+      await slow;
+    });
+    expect(screen.getByText('current.mp3')).toBeInTheDocument();
+    expect(screen.queryByText(bgmAsset.name)).toBeNull();
+  });
+
   it('loads Opus duration, filters references and edits details without rescanning', async () => {
     const user = userEvent.setup();
     const files = ['line.opus', 'bell.opus'].map((name) => ({
@@ -200,6 +225,15 @@ describe('AssetManager inspector AI generation entry', () => {
     expect(screen.queryByText('line.opus')).toBeNull();
     await user.click(screen.getByRole('checkbox', { name: '全选 start.txt' }));
     expect(screen.getByText('复制选中文件名（1）')).toBeInTheDocument();
+    expect(loadScene).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: '音效' }));
+    await user.click(screen.getByRole('button', { name: '全选当前' }));
+    await user.click(screen.getByRole('button', { name: '复制选中文件名（2）' }));
+    expect(await navigator.clipboard.readText()).toBe('line.opus\nbell.opus');
+    await user.click(screen.getByRole('button', { name: '清空选择' }));
+    expect(screen.getByRole('button', { name: '复制选中文件名（0）' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '语音' }));
+    await user.click(screen.getByRole('button', { name: '全选当前' }));
     await user.click(screen.getByRole('button', { name: '按角色' }));
     expect(screen.getByRole('checkbox', { name: '全选 旁白' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: /旁白/ }));
