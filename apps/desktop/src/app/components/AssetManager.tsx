@@ -1,3 +1,4 @@
+import { AudioAssetGroups } from './AudioAssetGroups';
 import { AUDIO_EXTENSIONS, isAudioExt } from '../lib/audio-assets';
 import { useAudioScenes } from '../hooks/useAudioScenes';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -1485,7 +1486,7 @@ export function AssetManager() {
                 <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   脚本引用的 {audioCategory === 'bgm' ? 'BGM' : '音效'}（{audioReferences.filter((r) => !r.exists).length} 个待导入）
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex max-h-24 flex-wrap gap-2 overflow-y-auto">
                   {audioReferences.map((ref) => (
                     <div
                       key={ref.filename}
@@ -1793,9 +1794,17 @@ export function AssetManager() {
                 <p className="m-auto text-sm text-muted-foreground">
                   {searchQuery || (audioCategory === 'vocal' && vocalFilter !== '全部') ? '没有匹配的素材' : audioCategory === 'vocal' ? '暂无语音 / 音效文件' : '暂无素材'}
                 </p>
-              ) : viewMode === 'grid' ? (
+              ) : (
+                <AudioAssetGroups
+                  key={`${projectPath}:${audioCategory}`}
+                  vocal={audioCategory === 'vocal'}
+                  files={filteredAssets}
+                  scenes={audioScenes}
+                  cards={voiceCards}
+                >
+                  {(items, checkbox) => viewMode === 'grid' ? (
                 <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                  {filteredAssets.map((asset) => {
+                  {items.map((asset) => {
                     const thumbnail = getThumbnail(asset);
                     const isSelected = selectedAsset?.path === asset.path;
                     const progress = audioProgress[asset.path] ?? 0;
@@ -1816,6 +1825,9 @@ export function AssetManager() {
                             : 'border-border hover:border-secondary'
                         }`}
                       >
+                        {asset.category === 'vocal' && (
+                          <div className="absolute left-2 top-2 z-10">{checkbox(asset)}</div>
+                        )}
                         <div className={`${String(activeTab) === 'scene' ? 'aspect-video' : 'aspect-square'} ollaic-blueprint bg-surface-dim relative overflow-hidden`}>
                           {thumbnail ? (
                             <img
@@ -1912,7 +1924,7 @@ export function AssetManager() {
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {filteredAssets.map((asset) => {
+                  {items.map((asset) => {
                     const thumbnail = getThumbnail(asset);
                     const isSelected = selectedAsset?.path === asset.path;
                     const progress = audioProgress[asset.path] ?? 0;
@@ -1933,6 +1945,7 @@ export function AssetManager() {
                             : 'bg-surface-container-lowest border-border hover:border-secondary'
                         }`}
                       >
+                        {checkbox(asset)}
                         <div className="w-16 h-16 rounded overflow-hidden bg-secondary/30 flex-shrink-0">
                           {thumbnail ? (
                             <img src={thumbnail} alt={asset.name} className="w-full h-full object-cover" />
@@ -2015,6 +2028,8 @@ export function AssetManager() {
                     );
                   })}
                 </div>
+                  )}
+                </AudioAssetGroups>
               )}
             </div>
 

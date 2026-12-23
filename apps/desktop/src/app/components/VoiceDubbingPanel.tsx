@@ -1,8 +1,10 @@
+import { VoiceGroup } from './VoiceGroup';
+import { toggleSelection } from '../lib/voice-groups';
 import { AUDIO_EXTENSIONS } from '../lib/audio-assets';
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import {
   Music, Trash2, Wand2, Upload, Loader2,
-  CheckSquare, Square, ChevronDown, ChevronRight,
+  CheckSquare, Square,
 } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { VoiceAssetCard, AssetUsage } from '../lib/assets-ipc';
@@ -119,7 +121,7 @@ export function VoiceDubbingPanel({
   const [batchModel, setBatchModel] = useState('');
   const [batchFormat, setBatchFormat] = useState('mp3');
   const [batchConfigError, setBatchConfigError] = useState<string | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+
   const [importingId, setImportingId] = useState<string | null>(null);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const isGenerated = useCallback(
@@ -178,38 +180,10 @@ export function VoiceDubbingPanel({
     }
     return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
   }, [filteredCards, groupMode]);
-  const sortedGroupKeys = sortedGroups.map(([key]) => key).join('\u0000');
-
-  // Auto-expand all groups
-  useEffect(() => {
-    setExpandedGroups(new Set(sortedGroupKeys ? sortedGroupKeys.split('\u0000') : []));
-  }, [groupMode, filterStatus, voiceCards.length, sortedGroupKeys]);
-
-  const toggleGroup = (key: string) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
+  const toggleCards = (ids: string[]) => {
+    setSelectedIds((previous) => toggleSelection(previous, ids));
   };
-
-  const toggleSelect = (cardId: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(cardId)) next.delete(cardId); else next.add(cardId);
-      return next;
-    });
-  };
-
-  const toggleSelectAll = () => {
-    const pendingCards = filteredCards.filter((c) => !isGenerated(c));
-    if (pendingCards.every((c) => selectedIds.has(c.id))) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(pendingCards.map((c) => c.id)));
-    }
-  };
-
+  const pendingIds = filteredCards.filter((card) => !isGenerated(card)).map((card) => card.id);
   const selectedPendingCards = voiceCards.filter((c) => selectedIds.has(c.id) && !isGenerated(c));
   const configuredModels = batchConfig ? getConfiguredModels(batchConfig) : [];
   const effectiveBatchModel = batchModel || configuredModels[0] || batchConfig?.model.trim() || '';
@@ -382,7 +356,7 @@ export function VoiceDubbingPanel({
     <div className="flex h-full flex-col bg-surface-container-lowest">
       {confirmDialog}
       {/* Toolbar */}
-      <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
         <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-on-surface-variant">
           配音清单
         </span>
@@ -403,6 +377,7 @@ export function VoiceDubbingPanel({
           {(['scene', 'character'] as GroupMode[]).map((m) => (
             <button
               key={m}
+              aria-pressed={groupMode === m}
               onClick={() => setGroupMode(m)}
               className={`rounded-sm px-2 py-1 text-[10px] font-semibold transition-colors ${
                 groupMode === m ? 'bg-secondary text-on-secondary' : 'text-muted-foreground hover:text-foreground'
@@ -419,10 +394,11 @@ export function VoiceDubbingPanel({
         {filterStatus !== 'done' && (
           <>
             <button
-              onClick={toggleSelectAll}
+              disabled={!pendingIds.length}
+              onClick={() => toggleCards(pendingIds)}
               className="flex items-center gap-1 rounded-sm px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
             >
-              {filteredCards.filter((c) => !isGenerated(c)).every((c) => selectedIds.has(c.id))
+              {pendingIds.length > 0 && pendingIds.every((id) => selectedIds.has(id))
                 ? <CheckSquare className="h-3.5 w-3.5" />
                 : <Square className="h-3.5 w-3.5" />
               }
@@ -430,11 +406,11 @@ export function VoiceDubbingPanel({
             </button>
             <button
               onClick={openBatchGenerateDialog}
-              disabled={batchRunning || selectedIds.size === 0}
+              disabled={batchRunning || selectedPendingCards.length === 0}
               className="flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[11px] font-semibold text-on-primary hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
               {batchRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-              生成选中 ({selectedIds.size})
+              生成选中 ({selectedPendingCards.length})
             </button>
           </>
         )}
@@ -473,26 +449,17 @@ export function VoiceDubbingPanel({
         ) : (
           <div className="space-y-1 p-2">
             {sortedGroups.map(([groupKey, cards]) => {
-              const isExpanded = expandedGroups.has(groupKey);
-              const groupPending = cards.filter((c) => !isGenerated(c)).length;
-              const groupDone = cards.filter((c) => isGenerated(c)).length;
+              const pending = cards.filter((card) => !isGenerated(card)).map((card) => card.id);
               return (
-                <div key={groupKey}>
-                  {/* Group header */}
-                  <button
-                    onClick={() => toggleGroup(groupKey)}
-                    className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left hover:bg-surface-container-low transition-colors"
-                  >
-                    {isExpanded ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                    <span className="text-sm font-semibold">{groupKey}</span>
-                    <span className="font-mono text-[10px] text-muted-foreground">
-                      {cards.length} 条
-                      {groupPending > 0 && <span className="ml-1 text-tertiary">({groupPending} 待配音)</span>}
-                      {groupDone > 0 && <span className="ml-1 text-primary">({groupDone} 已配音)</span>}
-                    </span>
-                  </button>
-
-                  {isExpanded && (
+                <VoiceGroup
+                  key={`${groupMode}:${groupKey}`}
+                  name={groupKey}
+                  summary={`${cards.length} 条 · ${pending.length} 待配音 · ${cards.length - pending.length} 已配音`}
+                  ids={pending}
+                  selected={selectedIds}
+                  onToggle={toggleCards}
+                >
+                  {() => (
                     <div className="ml-4 space-y-1">
                       {cards.map((card) => {
                         const isSelected = selectedVoiceCard?.id === card.id;
@@ -514,7 +481,7 @@ export function VoiceDubbingPanel({
                             {/* Checkbox (only for pending) */}
                             {!isGenerated(card) && !isGenerating && (
                               <button
-                                onClick={(e) => { e.stopPropagation(); toggleSelect(card.id); }}
+                                onClick={(e) => { e.stopPropagation(); toggleCards([card.id]); }}
                                 className="shrink-0"
                               >
                                 {isChecked
@@ -597,7 +564,7 @@ export function VoiceDubbingPanel({
                       })}
                     </div>
                   )}
-                </div>
+                </VoiceGroup>
               );
             })}
           </div>

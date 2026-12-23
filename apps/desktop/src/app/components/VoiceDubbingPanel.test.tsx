@@ -65,6 +65,32 @@ describe('VoiceDubbingPanel single TTS generation', () => {
     vi.mocked(saveScene).mockResolvedValue();
   });
 
+  it('selects pending lines in collapsed scenes and characters without duplicates', async () => {
+    const user = userEvent.setup();
+    render(
+      <VoiceDubbingPanel
+        projectPath="/tmp/project"
+        voiceCards={[
+          mockVoiceCard,
+          { ...mockVoiceCard, id: 'bob', character: '鲍勃' },
+          { ...mockVoiceCard, id: 'done', voiceAsset: 'done.wav' },
+        ]}
+        selectedVoiceCard={null}
+        onSelectVoiceCard={vi.fn()}
+        onVoiceCardsChanged={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTitle('AI 生成')).toBeNull();
+    await user.click(screen.getByRole('checkbox', { name: '全选 scene1.txt' }));
+    expect(screen.getByText('生成选中 (2)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '按角色' }));
+    expect(screen.queryByTitle('AI 生成')).toBeNull();
+    await user.click(screen.getByRole('checkbox', { name: '全选 爱丽丝' }));
+    expect(screen.getByText('生成选中 (1)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '按场景' }));
+    expect(screen.getByRole('checkbox', { name: '全选 scene1.txt' })).toBePartiallyChecked();
+  });
+
   it('parses comma-separated TTS model and passes single model to generateBatchTts', async () => {
     const user = userEvent.setup();
     // Simulate legacy or multi-model string configured in ttsConfig
@@ -100,6 +126,7 @@ describe('VoiceDubbingPanel single TTS generation', () => {
     );
 
     // Find and click the single generation button for the voice card
+    await user.click(screen.getByRole('button', { name: /scene1.txt/ }));
     const generateBtn = screen.getByTitle('AI 生成');
     expect(generateBtn).toBeInTheDocument();
     await user.click(generateBtn);
@@ -184,6 +211,7 @@ describe('VoiceDubbingPanel single TTS generation', () => {
     });
 
     // Click single generate on the card
+    await user.click(screen.getByRole('button', { name: /scene1.txt/ }));
     const generateBtn = screen.getByTitle('AI 生成');
     await user.click(generateBtn);
 

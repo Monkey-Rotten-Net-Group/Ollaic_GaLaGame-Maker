@@ -151,6 +151,7 @@ describe('AssetManager inspector AI generation entry', () => {
       renderManager();
       await user.click(await screen.findByRole('button', { name: /^音频/ }));
       await user.click(screen.getByRole('button', { name: '语音 / 音效' }));
+      await user.click(await screen.findByRole('button', { name: /未关联场景/ }));
       await user.click(await screen.findByText('hello.mp3'));
       await user.click(screen.getByRole('button', { name: '重命名素材' }));
       expect(await screen.findByText(/1 处剧本引用/)).toBeInTheDocument();
@@ -195,6 +196,12 @@ describe('AssetManager inspector AI generation entry', () => {
     expect(screen.queryByText('line.opus')).toBeNull();
     await user.click(screen.getByRole('button', { name: '语音' }));
     expect(screen.queryByText('bell.opus')).toBeNull();
+    expect(screen.queryByText('line.opus')).toBeNull();
+    await user.click(screen.getByRole('checkbox', { name: '全选 start.txt' }));
+    expect(screen.getByText('复制选中文件名（1）')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '按角色' }));
+    expect(screen.getByRole('checkbox', { name: '全选 旁白' })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: /旁白/ }));
     const audio = container.querySelector('audio[preload="metadata"]');
     if (!audio) throw new Error('Expected audio metadata preload');
     Object.defineProperty(audio, 'duration', { value: 65 });
