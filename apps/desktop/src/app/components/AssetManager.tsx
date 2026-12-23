@@ -324,7 +324,7 @@ export function AssetManager() {
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   // BGM references scanned from scene scripts: filename + whether the file exists.
   const [audioRevision, setAudioRevision] = useState(0);
-  const [vocalFilter, setVocalFilter] = useState<'全部' | '语音' | '音效'>('全部');
+  const [vocalView, setVocalView] = useState<'grid' | 'list'>('list');
 
   // Real data state
   const [projectPath, setProjectPath] = useState<string>(() => {
@@ -455,6 +455,8 @@ export function AssetManager() {
   }, [applyMetadata, projectId, projectPath]);
 
   const audioCategory = activeTab === 'music' ? musicCategory : activeTab === 'dubbing' ? 'dubbing' : null;
+  const currentView = audioCategory === 'vocal' ? vocalView : viewMode;
+  const changeView = audioCategory === 'vocal' ? setVocalView : setViewMode;
   const audioScenes = useAudioScenes(projectPath, audioCategory, audioRevision, setError);
 
   useEffect(() => {
@@ -605,13 +607,9 @@ export function AssetManager() {
   })();
 
   const filteredAssets = useMemo(() => assets.filter((a) => {
-    if (audioCategory === 'vocal') {
-      if (vocalFilter === '语音' && !voices.has(a.name)) return false;
-      if (vocalFilter === '音效' && !effects.has(a.name)) return false;
-    }
     const q = searchQuery.toLowerCase();
     return a.name.toLowerCase().includes(q) || aliasForAsset(a).toLowerCase().includes(q);
-  }), [assets, searchQuery, aliasForAsset, audioCategory, vocalFilter, voices, effects]);
+  }), [assets, searchQuery, aliasForAsset]);
 
   const sceneLibraryItems: SceneLibraryItem[] = useMemo(() => {
     const cards = Object.values(metadata.sceneCards ?? {});
@@ -1356,9 +1354,9 @@ export function AssetManager() {
                 <div className="flex items-center rounded-lg border border-border/80 bg-surface-container-lowest p-0.5">
                   <button
                     type="button"
-                    onClick={() => setViewMode('grid')}
+                    onClick={() => changeView('grid')}
                     className={`p-1 rounded transition-colors ${
-                      viewMode === 'grid' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
+                      currentView === 'grid' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
                     }`}
                     aria-label="切换为网格视图"
                     title="网格视图"
@@ -1367,9 +1365,9 @@ export function AssetManager() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setViewMode('list')}
+                    onClick={() => changeView('list')}
                     className={`p-1 rounded transition-colors ${
-                      viewMode === 'list' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
+                      currentView === 'list' ? 'bg-surface-container text-foreground' : 'text-muted-foreground hover:text-foreground'
                     }`}
                     aria-label="切换为列表视图"
                     title="列表视图"
@@ -1454,7 +1452,7 @@ export function AssetManager() {
               </div>
             ) : (
               <>
-                <div className="flex-1 min-w-0 overflow-auto p-4 flex flex-col">
+                <div className={`flex-1 min-w-0 overflow-auto flex flex-col ${audioCategory === 'vocal' ? '' : 'p-4'}`}>
 
             {/* Error banner */}
             {error && (
@@ -1465,26 +1463,10 @@ export function AssetManager() {
               </div>
             )}
 
-            {/* Pending BGM (referenced by scripts but not yet generated) */}
-            {audioCategory === 'vocal' && (
-              <div className="mx-6 mt-2 flex gap-1" role="group" aria-label="音频用途">
-                {(['全部', '语音', '音效'] as const).map((filter) => (
-                  <button
-                    key={filter}
-                    type="button"
-                    aria-pressed={filter === vocalFilter}
-                    onClick={() => setVocalFilter(filter)}
-                    className="ollaic-interactive rounded px-3 py-1 text-xs text-muted-foreground hover:bg-secondary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                  >
-                    {filter}
-                  </button>
-                ))}
-              </div>
-            )}
-            {audioReferences.length > 0 && (audioCategory === 'bgm' || vocalFilter !== '语音') && (
+            {audioReferences.length > 0 && audioCategory === 'bgm' && (
               <div className="mx-6 mt-2 rounded-md border border-border bg-secondary/20 p-3">
                 <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  脚本引用的 {audioCategory === 'bgm' ? 'BGM' : '音效'}（{audioReferences.filter((r) => !r.exists).length} 个待导入）
+                  脚本引用的 BGM（{audioReferences.filter((r) => !r.exists).length} 个待导入）
                 </div>
                 <div className="flex max-h-24 flex-wrap gap-2 overflow-y-auto">
                   {audioReferences.map((ref) => (
@@ -1790,19 +1772,23 @@ export function AssetManager() {
                     applyMetadata(m);
                   }}
                 />
-              ) : filteredAssets.length === 0 ? (
+              ) : audioCategory !== 'vocal' && filteredAssets.length === 0 ? (
                 <p className="m-auto text-sm text-muted-foreground">
-                  {searchQuery || (audioCategory === 'vocal' && vocalFilter !== '全部') ? '没有匹配的素材' : audioCategory === 'vocal' ? '暂无语音 / 音效文件' : '暂无素材'}
+                  {searchQuery ? '没有匹配的素材' : '暂无素材'}
                 </p>
               ) : (
                 <AudioAssetGroups
                   key={`${projectPath}:${audioCategory}`}
                   vocal={audioCategory === 'vocal'}
+                  voices={voices}
+                  effects={effects}
+                  references={audioReferences}
+                  searching={!!searchQuery}
                   files={filteredAssets}
                   scenes={audioScenes}
                   cards={voiceCards}
                 >
-                  {(items, checkbox) => viewMode === 'grid' ? (
+                  {(items, checkbox) => currentView === 'grid' ? (
                 <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                   {items.map((asset) => {
                     const thumbnail = getThumbnail(asset);
@@ -1923,7 +1909,7 @@ export function AssetManager() {
                   })}
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className={audioCategory === 'vocal' ? 'ml-4 space-y-1' : 'space-y-2'}>
                   {items.map((asset) => {
                     const thumbnail = getThumbnail(asset);
                     const isSelected = selectedAsset?.path === asset.path;
@@ -1939,14 +1925,14 @@ export function AssetManager() {
                           setSelectedVoiceCard(null);
                           setEditingSceneCard(null);
                         }}
-                        className={`ollaic-interactive flex cursor-pointer items-center gap-4 rounded border p-4 ${
+                        className={`ollaic-interactive flex cursor-pointer items-center ${asset.category === 'vocal' ? 'gap-3 rounded-sm px-3 py-1.5 hover:bg-surface-container-low' : 'gap-4 rounded border p-4'} ${
                           isSelected
                             ? 'bg-secondary/10 border-secondary'
                             : 'bg-surface-container-lowest border-border hover:border-secondary'
                         }`}
                       >
                         {checkbox(asset)}
-                        <div className="w-16 h-16 rounded overflow-hidden bg-secondary/30 flex-shrink-0">
+                        <div className={asset.category === 'vocal' ? 'hidden' : 'w-16 h-16 rounded overflow-hidden bg-secondary/30 flex-shrink-0'}>
                           {thumbnail ? (
                             <img src={thumbnail} alt={asset.name} className="w-full h-full object-cover" />
                           ) : (
@@ -1960,8 +1946,8 @@ export function AssetManager() {
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <h3 className="font-medium truncate">{aliasForAsset(asset) || asset.name}</h3>
-                          <p className="text-sm text-muted-foreground">
+                          <h3 className={asset.category === 'vocal' ? 'truncate text-sm font-medium' : 'truncate font-medium'}>{aliasForAsset(asset) || asset.name}</h3>
+                          <p className={asset.category === 'vocal' ? 'truncate text-[11px] text-muted-foreground' : 'text-sm text-muted-foreground'}>
                             {aliasForAsset(asset) ? `${asset.name} · ` : ''}
                             {asset.category === 'vocal' ? usageLabel(asset.name) : formatCategory(asset.category)} · {asset.extension.toUpperCase()}
                             {isAudioExt(asset.extension) && (
@@ -1998,7 +1984,7 @@ export function AssetManager() {
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">{asset.extension.toUpperCase()}</span>
+
                           {isAudioExt(asset.extension) && (
                             <button
                               onClick={(e) => { e.stopPropagation(); handlePlayToggle(asset.path); }}

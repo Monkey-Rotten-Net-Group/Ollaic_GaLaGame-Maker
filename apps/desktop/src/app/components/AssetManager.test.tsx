@@ -189,6 +189,7 @@ describe('AssetManager inspector AI generation entry', () => {
     const { container } = renderManager();
     await user.click(await screen.findByRole('button', { name: /^音频/ }));
     await user.click(await screen.findByRole('button', { name: '语音 / 音效' }));
+    await user.click(await screen.findByText(/剧本引用的音效/));
     expect(await screen.findByText('missing.wav')).toBeInTheDocument();
     expect(screen.getByText('待导入')).toBeInTheDocument();
     expect(screen.getByText('已就绪')).toBeInTheDocument();
@@ -206,7 +207,7 @@ describe('AssetManager inspector AI generation entry', () => {
     if (!audio) throw new Error('Expected audio metadata preload');
     Object.defineProperty(audio, 'duration', { value: 65 });
     fireEvent.loadedMetadata(audio);
-    expect(screen.getByText('1:05')).toBeInTheDocument();
+    expect(screen.getByText(/1:05/)).toBeInTheDocument();
     await user.click(screen.getByText('line.opus'));
     await user.click(screen.getByRole('button', { name: /复制语音参数/ }));
     expect(await navigator.clipboard.readText()).toBe('-vocal=./game/vocal/line.opus');

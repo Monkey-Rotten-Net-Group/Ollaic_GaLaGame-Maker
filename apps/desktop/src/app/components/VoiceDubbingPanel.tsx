@@ -1,3 +1,4 @@
+import { VoiceToolbar } from './VoiceToolbar';
 import { VoiceGroup } from './VoiceGroup';
 import { toggleSelection } from '../lib/voice-groups';
 import { AUDIO_EXTENSIONS } from '../lib/audio-assets';
@@ -355,41 +356,18 @@ export function VoiceDubbingPanel({
   return (
     <div className="flex h-full flex-col bg-surface-container-lowest">
       {confirmDialog}
-      {/* Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
-        <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-on-surface-variant">
-          配音清单
-        </span>
-        <div className="flex items-center gap-1 rounded border border-border bg-surface-container-low p-0.5">
-          {(['all', 'pending', 'done'] as FilterStatus[]).map((s) => (
-            <button
-              key={s}
-              onClick={() => setFilterStatus(s)}
-              className={`rounded-sm px-2 py-1 text-[10px] font-semibold transition-colors ${
-                filterStatus === s ? 'bg-secondary text-on-secondary' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {s === 'all' ? `全部 (${voiceCards.length})` : s === 'pending' ? `待配音 (${pendingCount})` : `已配音 (${doneCount})`}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-1 rounded border border-border bg-surface-container-low p-0.5">
-          {(['scene', 'character'] as GroupMode[]).map((m) => (
-            <button
-              key={m}
-              aria-pressed={groupMode === m}
-              onClick={() => setGroupMode(m)}
-              className={`rounded-sm px-2 py-1 text-[10px] font-semibold transition-colors ${
-                groupMode === m ? 'bg-secondary text-on-secondary' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {m === 'scene' ? '按场景' : '按角色'}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1" />
-
+      <VoiceToolbar<FilterStatus>
+        title="配音清单"
+        filter={filterStatus}
+        onFilter={setFilterStatus}
+        mode={groupMode}
+        onMode={setGroupMode}
+        filters={[
+          { value: 'all', label: '全部', count: voiceCards.length },
+          { value: 'pending', label: '待配音', count: pendingCount },
+          { value: 'done', label: '已配音', count: doneCount },
+        ]}
+      >
         {/* Batch actions */}
         {filterStatus !== 'done' && (
           <>
@@ -407,14 +385,14 @@ export function VoiceDubbingPanel({
             <button
               onClick={openBatchGenerateDialog}
               disabled={batchRunning || selectedPendingCards.length === 0}
-              className="flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[11px] font-semibold text-on-primary hover:opacity-90 disabled:opacity-50 transition-opacity"
+              className="flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
               {batchRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
               生成选中 ({selectedPendingCards.length})
             </button>
           </>
         )}
-      </div>
+      </VoiceToolbar>
 
       {/* Progress bar for batch */}
       {batchRunning && (
